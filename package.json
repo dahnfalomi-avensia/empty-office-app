@@ -1,0 +1,28 @@
+{
+  "name": "empty-office-app",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "next dev --hostname 127.0.0.1 --port 3187",
+    "build": "next build",
+    "start": "next start --hostname 127.0.0.1 --port 3187",
+    "typecheck": "tsc --noEmit",
+    "baseline": "node scripts/capture-baseline.ts",
+    "interfaces": "node scripts/list-interfaces.ts",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "jose": "6.3.1",
+    "next": "16.5.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.0.12",
+    "@types/react": "19.2.18",
+    "typescript": "5.9.3"
+  }
+}

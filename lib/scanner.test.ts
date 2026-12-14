@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { countExtras, updateDeviceDetails, updateFilteredDevices } from "./baseline.ts";
+import { getScope, readReachableDevices } from "./scanner.ts";
+
+const settings = {
+  OFFICE_INTERFACE: "Wi-Fi",
+  OFFICE_SUBNET: "192.168.0.0/24",
+  OFFICE_REFERENCE_IP: "192.168.0.1",
+};
+const scope = getScope(settings);
+const router = "00-11-22-33-44-55";
+
+test("counts reachable devices once and ignores stale, scanner and off-subnet entries", () => {
+  const devices = readReachableDevices([
+    `192.168.0.1   ${router}   Reachable`,
+    "192.168.0.2   02-AA-BB-CC-DD-EE   Reachable",
+    "192.168.0.3   02-aa-bb-cc-dd-ee   Reachable",
+    "192.168.0.4   00-aa-bb-cc-dd-44   Stale",
+    "192.168.0.5   00-aa-bb-cc-dd-55   Reachable",
+    "192.168.1.1   00-aa-bb-cc-dd-66   Reachable",
+    "192.168.0.255 ff-ff-ff-ff-ff-ff   Reachable",
+  ], ["192.168.0.5"], scope);
+  assert.deepEqual([...devices], [[router, "192.168.0.1"], ["02-aa-bb-cc-dd-ee", "192.168.0.2"]]);
+
+  assert.equal(countExtras(devices.keys(), [router]), 1);
+});
+
+test("fails closed when the reference is stale or absent", () => {
+  assert.throws(
+    () => readReachableDevices([`192.168.0.1 ${router} Stale`], [], scope),
+    /reference device could not be verified/,
+  );
+});
+
+test("requires aligned IPv4 subnet and an on-link reference", () => {
+  assert.throws(() => getScope({ ...settings, OFFICE_SUBNET: "192.168.0.1/24" }), /network address/);
+  assert.throws(() => getScope({ ...settings, OFFICE_REFERENCE_IP: "192.168.0.255" }), /usable reference IP/);
+});
+
+test("updates visible selections, preserves offline filters, and rejects unknown devices", () => {
+  const saved = ["printer", "offline"];
+  const visible = ["printer", "router", "phone"];
+  assert.deepEqual(updateFilteredDevices(saved, visible, ["router"]), ["offline", "router"]);
+  assert.throws(() => updateFilteredDevices(saved, visible, ["unknown"]), /outside this list/);
+});
+
+test("edits device labels independently and keeps labels for offline devices", () => {
+  const saved = {
+    offline: { alias: "Office phone", connectionType: "wifi" } as const,
+    printer: { alias: "Old alias", connectionType: "wired" } as const,
+  };
+  const visible = ["printer", "router"];
+  assert.deepEqual(updateDeviceDetails(saved, visible, [
+    { id: "printer", alias: "", connectionType: "unknown" },
+    { id: "router", alias: " Main router ", connectionType: "wired" },
+  ]), {
+    offline: saved.offline,
+    router: { alias: "Main router", connectionType: "wired" },
+  });
+  assert.throws(() => updateDeviceDetails(saved, visible, [
+    { id: "offline", alias: "Invalid edit", connectionType: "unknown" },
+  ]), /outside this scan/);
+});

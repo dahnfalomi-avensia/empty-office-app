@@ -1,0 +1,14 @@
+node_modules/
+.next/
+.local/
+.env*
+!.env.example
+next-env.d.ts
+*.tsbuildinfo
+
+# Local prototype files, separate from the beta app.
+/backend/
+/app.js
+/index.html
+/styles.css
+/empty-office-ui-1.png
