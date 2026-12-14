@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import type { Reading } from "../lib/baseline.ts";
 
-type Status = "loading" | "idle" | "scanning" | "ready" | "expired" | "incomplete" | "error";
+type Status = "idle" | "scanning" | "ready" | "expired" | "incomplete" | "error";
 const freshForMs = 60_000;
 
 function readingStatus(reading: Reading): Status {
@@ -11,39 +11,55 @@ function readingStatus(reading: Reading): Status {
   return Date.now() - Date.parse(reading.scannedAt) < freshForMs ? "ready" : "expired";
 }
 
-function scanTime(value: string) {
-  return new Date(value).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+function scanTime(value: string, useLocalTime: boolean) {
+  const options: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" };
+  return useLocalTime
+    ? new Date(value).toLocaleString([], options)
+    : new Date(value).toLocaleString("en-GB", { ...options, timeZone: "UTC", timeZoneName: "short" });
 }
 
-export function ScanDashboard({ coverage, canManageDevices }: { coverage?: string; canManageDevices: boolean }) {
-  const [reading, setReading] = useState<Reading>();
-  const [status, setStatus] = useState<Status>("loading");
+export function ScanDashboard({ coverage, canManageDevices, hosted = false, initialReading = null }: {
+  coverage?: string;
+  canManageDevices: boolean;
+  hosted?: boolean;
+  initialReading?: Reading | null;
+}) {
+  const [reading, setReading] = useState<Reading | null>(initialReading);
+  const [status, setStatus] = useState<Status>(initialReading ? "expired" : "idle");
   const [error, setError] = useState("");
   const [attempted, setAttempted] = useState(false);
   const [canScan, setCanScan] = useState(false);
+  const [accessChecked, setAccessChecked] = useState(false);
 
   useEffect(() => {
+    if (hosted) return;
     const controller = new AbortController();
     let accessVersion = 0;
-    async function loadReading(initial = false) {
+    let hasLoadedReading = false;
+    async function loadReading() {
       const version = ++accessVersion;
+      const timeout = AbortSignal.timeout(8000);
       try {
-        const response = await fetch("/api/office/scan", { signal: controller.signal });
-        if (controller.signal.aborted) return;
-        if (version === accessVersion) {
-          setCanScan(response.headers.get("X-Office-Scan-Allowed") === "true");
+        const response = await fetch("/api/office/scan", {
+          signal: AbortSignal.any([controller.signal, timeout]),
+        });
+        if (!response.ok || !hasLoadedReading) {
+          const payload = await response.json();
+          if (!response.ok) throw new Error(payload.error);
+          if (controller.signal.aborted || version !== accessVersion) return;
+          setReading(payload ?? null);
+          setStatus(payload ? readingStatus(payload) : "idle");
+          hasLoadedReading = true;
         }
-        if (!initial) return;
-        const payload = await response.json();
-        if (!response.ok) throw new Error(payload.error);
-        if (controller.signal.aborted) return;
-        setReading(payload ?? undefined);
-        setStatus(payload ? readingStatus(payload) : "idle");
+        if (controller.signal.aborted || version !== accessVersion) return;
+        setCanScan(response.headers.get("X-Office-Scan-Allowed") === "true");
+        setAccessChecked(true);
       } catch (error) {
-        if (controller.signal.aborted) return;
-        if (version === accessVersion) setCanScan(false);
-        if (!initial) return;
-        setError(error instanceof Error ? error.message : "The last scan could not be loaded.");
+        if (controller.signal.aborted || version !== accessVersion) return;
+        setCanScan(false);
+        setAccessChecked(false);
+        if (hasLoadedReading) return;
+        setError(!timeout.aborted && error instanceof Error ? error.message : "The last scan could not be refreshed.");
         setStatus("error");
       }
     }
@@ -51,8 +67,9 @@ export function ScanDashboard({ coverage, canManageDevices }: { coverage?: strin
     const disableScan = () => {
       accessVersion++;
       setCanScan(false);
+      setAccessChecked(false);
     };
-    void loadReading(true);
+    void loadReading();
     window.addEventListener("focus", refreshAccess);
     window.addEventListener("online", refreshAccess);
     window.addEventListener("offline", disableScan);
@@ -62,7 +79,7 @@ export function ScanDashboard({ coverage, canManageDevices }: { coverage?: strin
       window.removeEventListener("online", refreshAccess);
       window.removeEventListener("offline", disableScan);
     };
-  }, []);
+  }, [hosted]);
 
   useEffect(() => {
     if (!reading || status !== "ready") return;
@@ -93,16 +110,15 @@ export function ScanDashboard({ coverage, canManageDevices }: { coverage?: strin
   }
 
   const statusMessage = {
-    loading: "Loading the last scan…",
     idle: "Scan the office network for a reading.",
     scanning: "Scanning the office network…",
     ready: "Scan complete.",
-    expired: "Re-scan for a fresh count.",
+    expired: accessChecked ? "Re-scan for a fresh count." : "",
     incomplete: `Scan incomplete. Unavailable subnets ${reading?.unavailable.join(", ")}.`,
     error: error,
   }[status];
   const coverageText = reading?.coverage.join(" · ") || coverage || "Office network setup required";
-  const currentCount = status === "ready" ? reading?.extraDeviceCount : null;
+  const currentCount = status === "ready" && accessChecked ? reading?.extraDeviceCount : null;
   const previousCount = currentCount == null ? reading?.lastSuccessful : null;
   const displayedCount = currentCount ?? previousCount?.extraDeviceCount;
   const footerTime = previousCount?.scannedAt ?? reading?.scannedAt;
@@ -125,12 +141,15 @@ export function ScanDashboard({ coverage, canManageDevices }: { coverage?: strin
             {statusMessage}
           </p>
         </div>
-        <button type="button" onClick={scan} disabled={!canScan || status === "loading" || status === "scanning"}
-          aria-describedby={!canScan && status !== "loading" ? "scan-access-note" : undefined}>
+        <button type="button" onClick={scan} disabled={!canScan || status === "scanning"} aria-busy={status === "scanning"}
+          aria-describedby={!canScan ? "scan-access-note" : undefined}>
           {status === "scanning" ? "Scanning…" : reading || attempted ? "Re-scan" : "Scan now"}
         </button>
-        {!canScan && status !== "loading" && (
-          <p id="scan-access-note" className="status">Connect to the office network to scan.</p>
+        {!canScan && (
+          <p id="scan-access-note" className="status">
+            {hosted ? "Checking scanner availability…" : accessChecked ? "Connect to the office network to scan." :
+              <>If Scan stays disabled, <a href="/">reload the dashboard</a>.</>}
+          </p>
         )}
         <p className="note">
           Filtered devices are excluded. Compare this count with your own connected devices. Sleeping or disconnected devices can be missed.
@@ -139,12 +158,14 @@ export function ScanDashboard({ coverage, canManageDevices }: { coverage?: strin
           <div className="scan-details">
             <p className="scan-detail">
               <span className="clock-icon" aria-hidden="true" />
-              <span>{footerTime ? <>{footerLabel} <time dateTime={footerTime}>{scanTime(footerTime)}</time></> : "No scan yet"}</span>
+              <span>{footerTime ? <>{footerLabel} <time dateTime={footerTime}>{scanTime(footerTime, accessChecked)}</time></> : hosted ? "No scans yet" : "No scan yet"}</span>
             </p>
-            <p className="scan-detail">
-              {/^(?:Wi-Fi|WLAN)\b/i.test(coverage ?? "") && <span className="wifi-icon" aria-hidden="true" />}
-              <span>{coverageText}</span>
-            </p>
+            {!hosted && (
+              <p className="scan-detail">
+                {/^(?:Wi-Fi|WLAN)\b/i.test(coverage ?? "") && <span className="wifi-icon" aria-hidden="true" />}
+                <span>{coverageText}</span>
+              </p>
+            )}
           </div>
           {canManageDevices && <p className="settings-link"><a href="/admin">Manage devices</a></p>}
         </footer>

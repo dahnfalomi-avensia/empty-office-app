@@ -4,8 +4,10 @@ let cachedIssuer: string | undefined;
 let signingKeys: ReturnType<typeof createRemoteJWKSet> | undefined;
 
 export async function isCloudflareAdmin(token: string | null | undefined) {
-  const issuer = process.env.OFFICE_ACCESS_TEAM_DOMAIN?.trim();
-  const audience = process.env.OFFICE_ACCESS_ADMIN_AUDIENCE?.trim();
+  return verifyOfficeAdmin(token, process.env.OFFICE_ACCESS_TEAM_DOMAIN?.trim(), process.env.OFFICE_ACCESS_ADMIN_AUDIENCE?.trim());
+}
+
+export async function verifyOfficeAdmin(token: string | null | undefined, issuer?: string, audience?: string) {
   if (!token || !audience || !issuer || !/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(issuer)) return false;
 
   if (cachedIssuer !== issuer || !signingKeys) {

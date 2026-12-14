@@ -2,12 +2,18 @@
   "name": "empty-office-app",
   "private": true,
   "type": "module",
+  "workspaces": [
+    "hosted"
+  ],
   "engines": {
     "node": ">=24"
   },
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1 --port 3187",
     "build": "next build",
+    "build:hosted": "node scripts/build-hosted-dashboard.mjs",
+    "scanner:hosted": "node --env-file-if-exists=.env.local scripts/hosted-scanner.mjs",
+    "build:scanner": "node scripts/build-scanner-console.mjs",
     "start": "next start --hostname 127.0.0.1 --port 3187",
     "typecheck": "tsc --noEmit",
     "baseline": "node scripts/capture-baseline.ts",
@@ -23,6 +29,9 @@
   "devDependencies": {
     "@types/node": "24.0.12",
     "@types/react": "19.2.18",
+    "cf": "^1.1.0",
+    "postject": "1.0.0-alpha.6",
+    "rolldown": "1.4.0",
     "typescript": "5.9.3"
   }
 }

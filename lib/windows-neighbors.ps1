@@ -25,6 +25,15 @@ if ($List) {
 }
 
 $adapter = $adapters | Where-Object Name -eq $env:OFFICE_INTERFACE | Select-Object -First 1
+$alternatives = if ($env:OFFICE_SCAN_ALTERNATE_ADAPTERS) { ConvertFrom-Json -InputObject $env:OFFICE_SCAN_ALTERNATE_ADAPTERS }
+if ($alternatives) {
+    $route = Find-NetRoute -RemoteIPAddress $env:OFFICE_SCAN_REFERENCE | Select-Object -First 1
+    $configured = @($env:OFFICE_INTERFACE) + @($alternatives)
+    $adapter = $adapters | Where-Object {
+        $configured -contains $_.Name -and $_.GetIPProperties().GetIPv4Properties().Index -eq $route.InterfaceIndex
+    } | Select-Object -First 1
+    if (-not $adapter) { throw 'Windows routes the reference IP through an adapter outside the configured scan coverage.' }
+}
 if (-not $adapter) { throw 'The configured interface is unavailable.' }
 
 function Convert-IPv4ToNumber([System.Net.IPAddress]$address) {
@@ -51,7 +60,11 @@ $targets = @(for ($address = $network + 1; $address -lt $lastAddress; $address++
     [Array]::Reverse($bytes)
     [System.Net.IPAddress]::new($bytes)
 })
-$localIps = @($localAddresses | ForEach-Object { $_.Address.IPAddressToString })
+$localIps = @($adapters | ForEach-Object {
+    $_.GetIPProperties().UnicastAddresses |
+        Where-Object { $_.Address.AddressFamily -eq 'InterNetwork' } |
+        ForEach-Object { $_.Address.IPAddressToString }
+})
 for ($offset = 0; $offset -lt $targets.Count; $offset += 32) {
     $probes = @()
     try {
@@ -89,6 +102,7 @@ do {
 
 [PSCustomObject]@{
     interfaceId = $adapter.Id
+    scannerMac = ($adapter.GetPhysicalAddress().GetAddressBytes() | ForEach-Object { $_.ToString('x2') }) -join '-'
     localIps = $localIps
     neighbors = @($neighbors)
 } | ConvertTo-Json -Compress

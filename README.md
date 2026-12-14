@@ -1,38 +1,88 @@
 # Empty Office
 
-Run the dashboard and scanner together on Windows with Node.js 24. Next.js serves the browser and invokes built-in Windows networking tools locally. The default address is [127.0.0.1:3187](http://127.0.0.1:3187).
+Empty Office helps the last person to leave check whether other devices are still visible on the office network. A Windows scanner sends the result to a Cloudflare Workers dashboard. Use it alongside the usual closing checks. Sleeping, disconnected, or isolated devices can be missed.
 
-## Set up the office network
+## Use the hosted beta
+
+- [Dashboard](https://empty-office-beta.dahnfalomi.workers.dev) shows **Devices detected**, the last successful scan time, and scan availability. Anyone with the link can view the count. **Previous scan** labels a saved reading when it is no longer fresh or a newer scan could not complete.
+- [Manage devices](https://empty-office-beta.dahnfalomi.workers.dev/admin) requires Cloudflare Access sign-in. Admins can review device history and save aliases, connection types, filters, and scan coverage while the scanner is offline.
+- The **Scan** button is available when the Windows scanner is ready and the browser and scanner share the same public IP address. When the scanner is off, the dashboard keeps showing the saved result. Device counts approximate network presence. One person may have several visible devices or none at all.
+
+## Set up the Windows scanner
+
+Only the designated scanner PC needs the application. Employees who use the dashboard only need a browser. The scanner connects outbound to Cloudflare and the hosted setup requires no local website, Cloudflare Tunnel, or router port forwarding.
+
+1. Get **Empty Office Scanner.exe**, the hosted dashboard URL, and the scanner token from your administrator. Share the token separately from the executable.
+2. Open the executable on a Windows PC connected to the configured network. Enter the URL and token at first launch, then leave the console open. The executable includes its runtime and can run without a Git checkout, Node.js, or npm.
+3. Wait for **Ready to scan**, then open the hosted dashboard from the same network and select **Scan now** or **Re-scan**.
+
+The console prints the expected subnet and interface alongside the active Windows adapters when coverage is unavailable. Use `--interfaces` to list adapters and `--configure` to change the URL or token. The console stores its settings in `%LOCALAPPDATA%\Empty Office\scanner.json` for the current Windows user. The beta executable is unsigned and may require IT review on a managed PC.
+
+To build the executable on Windows with Node.js 24:
 
 ```powershell
-npm install
-npm run interfaces
-Copy-Item .env.example .env.local
+npm ci
+npm run build:scanner
 ```
 
-Edit `.env.local` to set the initial Windows interface, IPv4 subnet, and reference IP. In **Manage devices → Scan coverage**, you can then add, edit, or remove subnets without restarting. Use a network address with a CIDR prefix from `/22` through `/30` and a directly reachable infrastructure device as the reference. The scanner must have direct access to each configured subnet.
+The build prints the executable path under `.local/windows-scanner-<arch>/`. Build for the destination PC's architecture. If an older executable is running from the build folder, the builder can write a timestamped copy. For development, `npm run scanner:hosted` runs the same connector from source using `.local/scanner-secrets.json` and the optional `OFFICE_HOSTED_URL` setting.
 
-Start the app:
+## Manage devices and scan coverage
+
+Under **Scan coverage**, enter the exact Windows adapter name, network address and CIDR prefix, and a directly reachable reference IP. For example, an adapter with address `192.168.0.214/24` on the home test network uses subnet `192.168.0.0/24` and reference IP `192.168.0.1`.
+
+- To support Ethernet and Wi-Fi on the same network, add one row per adapter with the same subnet and reference IP. The scanner uses an available adapter and scans that network once. Each distinct configured network needs a reachable adapter.
+- Select a device's pencil icon to change its alias, connection type, or whether it is filtered out. The list also shows the MAC address, status, and last-seen time. Older records show **MAC address: Unavailable** until an updated scanner observes them again.
+- Enable **Include scanner PC in the count** to include the scanner itself once per scan. This is off by default and requires the latest scanner executable. A filtered scanner PC remains excluded from the count.
+- The next successful scan applies updated filters and coverage. A failed or incomplete scan leaves the previous successful count visible.
+
+The hosted scanner sends a timestamp, pseudonymous device IDs, and observed MAC addresses. Cloudflare stores them with admin settings in a SQLite Durable Object. MAC addresses and individual device rows are available only in the protected admin view. The scanner sends neither hostnames nor individual device IP addresses in hosted scan results.
+
+## Deploy the hosted dashboard
+
+1. Install dependencies with `npm ci` and generate the frontend assets with `npm run build:hosted`.
+2. In [Cloudflare Zero Trust](https://one.dash.cloudflare.com/), create a self-hosted Access application for the Worker's `/admin`, `/admin/*`, and `/api/admin/*` paths. Assign a reusable **Allow** policy with the approved emails and enable a login method such as one-time PIN. Leave the path cookie attribute disabled so signed-in admins can see the **Manage devices** link on the dashboard.
+3. Store the scanner token, Access team URL, and app audience in a private file such as `.local/worker-secrets.json`. The scanner source runner reads the same `SCANNER_TOKEN` from its own `.local/scanner-secrets.json`. Treat both files as credentials.
+
+   ```json
+   {
+     "SCANNER_TOKEN": "<generate-a-unique-secret-for-this-office>",
+     "OFFICE_ACCESS_TEAM_DOMAIN": "https://<your-team>.cloudflareaccess.com",
+     "OFFICE_ACCESS_ADMIN_AUDIENCE": "<admin-application-audience>"
+   }
+   ```
+
+4. Sign in with `npx cf auth login`, then deploy from `hosted/`. Use the corresponding profile flag if you signed in with a named profile. Set `OFFICE_ENABLE_HOSTED_URL` to publish the live `workers.dev` route.
+
+   ```powershell
+   $env:OFFICE_ENABLE_HOSTED_URL = "1"
+   Push-Location hosted
+   npx cf deploy --secrets-file ../.local/worker-secrets.json
+   Pop-Location
+   ```
+
+5. Check that the dashboard opens without signing in, while `/admin` and `/api/admin/settings` require the admin Access application. Then start the scanner on the configured network and request a scan.
+
+To edit the admin allowlist, open **Zero Trust → Access controls → Policies**, edit the assigned policy, and add addresses under **Include → Emails**.
+
+For a separate office, set a distinct `OFFICE_WORKER_NAME` during deployment and use a separate scanner token and Access application. Give the operator that office's dashboard URL and configure its coverage. A scanner only covers networks it can reach directly. To stop a hosted beta, disable its `workers.dev` route in **Workers & Pages → Settings → Domains & Routes** and close the scanner console. Keep `OFFICE_ENABLE_HOSTED_URL` unset on future deployments while the URL should remain disabled.
+
+## Local development
+
+The local Next.js app is a separate workflow for developing or testing without Cloudflare. It uses a local settings and device history file at `.local/office-state.json`.
 
 ```powershell
+npm ci
+Copy-Item .env.example .env.local
+npm run interfaces
 npm run dev
 ```
 
-Open [127.0.0.1:3187](http://127.0.0.1:3187) and select **Scan now**. If you need another port, use `npx next dev --hostname 127.0.0.1 --port 3188`. To use a production build on this PC, run `npm run build` and then `npm start`.
+Set the Windows interface, IPv4 subnet, and reference IP in `.env.local`. Open [Dashboard](http://127.0.0.1:3187) or [Manage devices](http://127.0.0.1:3187/admin). For a production-mode local build, stop the running local app before running `npm run build`, then start it with `npm start`.
 
-Open [Manage devices](http://127.0.0.1:3187/admin). Both pages load the last successful scan. Use **Scan now** or **Re-scan** to check for changes. Use the tabs to review filtered devices, offline devices, or devices last seen more than 24 hours ago. Select a device's pencil icon to edit its alias, connection type, or filter.
+For the local workflow, physically confirm the office is empty before running `npm run baseline -- --confirm-empty` to mark all currently visible devices as infrastructure. To carry existing local coverage, aliases, filters, and pseudonymous device history over to the hosted beta, run `npm run scanner:hosted -- --import-local` before the first hosted settings save. The import does not include full MAC addresses or device IPs. A fresh scan populates the MAC fields for detected devices.
 
-To capture every visible device as infrastructure at once, physically confirm the office is empty and run `npm run baseline -- --confirm-empty`.
-
-Coverage, filters, labels, and the latest observation of each device are kept in `.local/office-state.json`. Existing local baseline data is carried over when you next scan or save settings. The older-devices tab is for review. **Scan incomplete** appears if a configured subnet fails, and the dashboard withholds the count. A scan can miss sleeping, disconnected, or isolated devices. Follow the usual closing procedure.
-
-The local dashboard enables scanning when the scanner PC has an active interface on a configured subnet. For a dashboard published through Cloudflare Tunnel, set `OFFICE_DASHBOARD_ORIGIN` to its HTTPS origin and `OFFICE_SCAN_CLIENT_RANGES` to the office's public IPv4 and IPv6 addresses or CIDR ranges, comma-separated. Keep the server bound to loopback and preserve the dashboard hostname and Cloudflare's `CF-Connecting-IP` header in the tunnel. Visitors outside the configured ranges can load the last reading. A count more than one minute old, or from before a failed or incomplete re-scan, is labeled **Previous scan** beside the main count. The footer shows when that reading was taken.
-
-### Admin sign-in for the beta
-
-1. Before publishing the tunnel hostname, create one Cloudflare Access self-hosted application covering `/admin` and `/api/admin/*` on the beta hostname. Add the approved admin email addresses to an **Allow** policy. Leave the Cookie Path Attribute disabled so the admin session can be recognized on the dashboard. [Access setup](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) · [Cookie settings](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/#cookie-path-attribute)
-2. Set `OFFICE_ACCESS_TEAM_DOMAIN` and `OFFICE_ACCESS_ADMIN_AUDIENCE` on the Windows host and restart the app. Admins first visit `https://<beta-host>/admin` to sign in. The dashboard displays **Manage devices** after it verifies the admin session. The admin page and APIs require the admin audience independently. [Access token validation](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/)
-3. Verify that the dashboard is reachable without an admin session, that signed-out visitors see the Access sign-in at `/admin`, and that a non-admin email is denied on both protected destinations. With no published dashboard origin configured, the direct loopback admin URL is available for local testing.
+The optional `OFFICE_DASHBOARD_ORIGIN` and `OFFICE_SCAN_CLIENT_RANGES` in `.env.example` apply to a local app served through a trusted Cloudflare Tunnel. They are not required by the hosted Worker or the Windows console app.
 
 ## Checks
 
@@ -40,4 +90,7 @@ The local dashboard enables scanning when the scanner PC has an active interface
 npm test
 npm run typecheck
 npm run build
+npm run build:hosted
 ```
+
+Use `npm run build:scanner` on Windows to also check the executable build. Keep generated executables, deployment output, scanner state, and credentials out of Git.

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { countExtras, updateDeviceDetails, updateFilteredDevices } from "./baseline.ts";
 import { getScope, readReachableDevices } from "./scanner.ts";
+import { selectHostedScanScopes } from "./scan-access.ts";
+import type { NetworkInterfaceInfoIPv4 } from "node:os";
 
 const settings = {
   OFFICE_INTERFACE: "Wi-Fi",
@@ -36,6 +38,29 @@ test("fails closed when the reference is stale or absent", () => {
 test("requires aligned IPv4 subnet and an on-link reference", () => {
   assert.throws(() => getScope({ ...settings, OFFICE_SUBNET: "192.168.0.1/24" }), /network address/);
   assert.throws(() => getScope({ ...settings, OFFICE_REFERENCE_IP: "192.168.0.255" }), /usable reference IP/);
+});
+
+test("uses either configured adapter for the same network and visits that network once", () => {
+  const wifi = { adapter: "Wi-Fi", subnet: "192.168.0.0/24", reference: "192.168.0.1" };
+  const wired = { ...wifi, adapter: "Ethernet" };
+  const other = { adapter: "Ethernet 2", subnet: "10.0.0.0/24", reference: "10.0.0.1" };
+  function adapter(address: string): NetworkInterfaceInfoIPv4 {
+    return { address, cidr: `${address}/24`, family: "IPv4", internal: false, mac: "", netmask: "255.255.255.0" };
+  }
+  const ethernetOnly = { Ethernet: [adapter("192.168.0.20")] };
+  assert.deepEqual(selectHostedScanScopes([wifi, wired], ethernetOnly).selected, [
+    { ...wired, alternateAdapters: [] },
+  ]);
+  const wifiOnly = { "Wi-Fi": [adapter("192.168.0.21")] };
+  assert.deepEqual(selectHostedScanScopes([wifi, wired], wifiOnly).selected, [
+    { ...wifi, alternateAdapters: [] },
+  ]);
+  const both = { ...ethernetOnly, ...wifiOnly };
+  assert.deepEqual(selectHostedScanScopes([wifi, wired, other], both), {
+    adapters: [{ name: "Ethernet", cidr: "192.168.0.20/24" }, { name: "Wi-Fi", cidr: "192.168.0.21/24" }],
+    selected: [{ ...wifi, alternateAdapters: ["Ethernet"] }],
+    unavailable: [{ subnet: "10.0.0.0/24", adapters: ["Ethernet 2"] }],
+  });
 });
 
 test("updates visible selections, preserves offline filters, and rejects unknown devices", () => {

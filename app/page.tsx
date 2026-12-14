@@ -1,16 +1,19 @@
 import { connection } from "next/server";
 import { cookies, headers } from "next/headers";
-import { readCoverage } from "../lib/baseline.ts";
+import { readCoverage, readLatestCount } from "../lib/baseline.ts";
 import { isCloudflareAdmin } from "../lib/cloudflare-access.ts";
-import { publishedDashboardOrigin } from "../lib/office-api.ts";
+import { isDirectLocalRequest, publishedDashboardOrigin } from "../lib/office-api.ts";
 import { ScanDashboard } from "./scan-dashboard";
 
 export default async function Home() {
   await connection();
   const requestHeaders = await headers();
-  const canManageDevices = requestHeaders.get("host") === publishedDashboardOrigin()?.host &&
+  const publishedHost = requestHeaders.get("host") === publishedDashboardOrigin()?.host;
+  const canManageDevices = publishedHost &&
     await isCloudflareAdmin((await cookies()).get("CF_Authorization")?.value ??
       requestHeaders.get("cf-access-jwt-assertion"));
+  const canReadCount = publishedHost || isDirectLocalRequest({ headers: requestHeaders });
+  const initialReading = canReadCount ? await readLatestCount().catch(() => null) : null;
   let coverage: string | undefined;
   try {
     const scopes = await readCoverage();
@@ -18,5 +21,5 @@ export default async function Home() {
   } catch {
     coverage = undefined;
   }
-  return <ScanDashboard coverage={coverage} canManageDevices={canManageDevices} />;
+  return <ScanDashboard coverage={coverage} canManageDevices={canManageDevices} initialReading={initialReading} />;
 }

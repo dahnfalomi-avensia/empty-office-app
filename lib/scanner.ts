@@ -3,20 +3,12 @@ import { Resolver } from "node:dns/promises";
 import { isIPv4 } from "node:net";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { numberFromIp, parseScope, ScanError } from "./network-scope.ts";
+import type { NetworkScope } from "./network-scope.ts";
+export { parseScope, ScanError } from "./network-scope.ts";
+export type { NetworkScope } from "./network-scope.ts";
 
 const run = promisify(execFile);
-
-export class ScanError extends Error {}
-
-export type NetworkScope = {
-  adapter: string;
-  subnet: string;
-  reference: string;
-};
-
-function numberFromIp(ip: string) {
-  return ip.split(".").reduce((value, octet) => value * 256 + Number(octet), 0);
-}
 
 export function getScope(env: Record<string, string | undefined> = process.env) {
   return parseScope({
@@ -24,30 +16,6 @@ export function getScope(env: Record<string, string | undefined> = process.env) 
     subnet: env.OFFICE_SUBNET ?? "",
     reference: env.OFFICE_REFERENCE_IP ?? "",
   });
-}
-
-export function parseScope(values: NetworkScope) {
-  const adapter = values.adapter.trim();
-  const subnet = values.subnet.trim();
-  const reference = values.reference.trim();
-  const match = subnet.match(/^([^/]+)\/(\d{2})$/);
-  const address = match?.[1];
-  const prefix = Number(match?.[2]);
-
-  if (!adapter || !subnet || !address || !isIPv4(address) || prefix < 22 || prefix > 30 ||
-      !reference || !isIPv4(reference)) {
-    throw new ScanError("Enter a Windows interface, an IPv4 subnet (/22 through /30), and a reference IP.");
-  }
-
-  const network = numberFromIp(address);
-  const size = 2 ** (32 - prefix);
-  const last = network + size - 1;
-  const referenceNumber = numberFromIp(reference);
-  if (network % size !== 0 || referenceNumber <= network || referenceNumber >= last) {
-    throw new ScanError("Use the network address for the subnet and a usable reference IP inside it.");
-  }
-
-  return { adapter, subnet, network, last, reference };
 }
 
 export function readReachableDevices(
@@ -73,37 +41,47 @@ export function readReachableDevices(
   return devices;
 }
 
-export async function runWindowsScanner(args: string[] = [], env = process.env) {
+export async function runWindowsScanner(args: string[] = [], env = process.env, {
+  scriptPath = join(process.cwd(), "lib", "windows-neighbors.ps1"),
+  signal,
+}: { scriptPath?: string; signal?: AbortSignal } = {}) {
   if (process.platform !== "win32") {
     throw new ScanError("The scanner requires Windows.");
   }
   return run("powershell.exe", [
     "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-    "-File", join(process.cwd(), "lib", "windows-neighbors.ps1"), ...args,
-  ], { env, timeout: 25_000, windowsHide: true });
+    "-File", scriptPath, ...args,
+  ], { env, signal, timeout: 25_000, windowsHide: true });
 }
 
-export async function scan(scope: ReturnType<typeof getScope>) {
+export async function scan(scope: ReturnType<typeof getScope> & { alternateAdapters?: string[] },
+  options?: Parameters<typeof runWindowsScanner>[2],
+) {
   let stdout: string;
   try {
     ({ stdout } = await runWindowsScanner([], {
       ...process.env,
       OFFICE_INTERFACE: scope.adapter,
+      OFFICE_SCAN_ALTERNATE_ADAPTERS: JSON.stringify(scope.alternateAdapters ?? []),
+      OFFICE_SCAN_REFERENCE: scope.reference,
       OFFICE_SCAN_NETWORK: String(scope.network),
       OFFICE_SCAN_LAST: String(scope.last),
-    }));
+    }, options));
   } catch (error) {
     if (error instanceof ScanError) throw error;
     throw new ScanError("Windows could not complete the scan. Check that the configured network interface is connected.");
   }
-  const { interfaceId, localIps, neighbors } = JSON.parse(stdout) as {
+  const { interfaceId, localIps, neighbors, scannerMac } = JSON.parse(stdout) as {
     interfaceId: string;
     localIps: string[];
     neighbors: string[];
+    scannerMac?: string;
   };
   return {
     interfaceId,
     devices: readReachableDevices(neighbors, localIps, scope),
+    scannerMac: scannerMac && /^[\da-f]{2}(?:-[\da-f]{2}){5}$/.test(scannerMac) &&
+      scannerMac !== "00-00-00-00-00-00" && (parseInt(scannerMac.slice(0, 2), 16) & 1) === 0 ? scannerMac : undefined,
     scannedAt: new Date().toISOString(),
   };
 }

@@ -1,0 +1,12 @@
+{
+  "name": "empty-office-hosted-dashboard",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.0.3",
+    "vite": "^8.4.2"
+  }
+}

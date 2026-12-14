@@ -25,10 +25,11 @@ export function isDirectLocalRequest(request: { headers: Pick<Headers, "get" | "
 }
 
 export async function canAccessAdmin(headers: Pick<Headers, "get" | "has">) {
-  if (!process.env.OFFICE_DASHBOARD_ORIGIN?.trim()) {
+  const published = publishedDashboardOrigin();
+  if (!process.env.OFFICE_DASHBOARD_ORIGIN?.trim() || published?.hostname.endsWith(".trycloudflare.com")) {
     return isDirectLocalRequest({ headers });
   }
-  return headers.get("host") === publishedDashboardOrigin()?.host &&
+  return headers.get("host") === published?.host &&
     await isCloudflareAdmin(headers.get("cf-access-jwt-assertion"));
 }
 

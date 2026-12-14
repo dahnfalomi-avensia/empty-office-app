@@ -1,6 +1,8 @@
 node_modules/
 .next/
 .local/
+.cloudflare/
+.wrangler/
 .env*
 !.env.example
 next-env.d.ts

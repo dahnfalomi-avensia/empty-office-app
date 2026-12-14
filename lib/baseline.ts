@@ -162,21 +162,33 @@ async function saveOfficeState(state: OfficeState): Promise<OfficeState> {
   }
 }
 
-async function collectScan(state: OfficeState) {
-  if (!state.coverage.length) throw new ScanError("Add a subnet and reference IP in Manage devices before scanning.");
+type ScanTarget = NetworkScope & { alternateAdapters?: string[] };
+
+async function collectNetworkDevices(coverage: ScanTarget[], options?: Parameters<typeof scan>[1]) {
+  if (!coverage.length) throw new ScanError("Add a subnet and reference IP in Manage devices before scanning.");
   const failed: string[] = [];
   const completed = new Map<string, Map<string, string>>();
-  for (let offset = 0; offset < state.coverage.length; offset += 2) {
-    const batch = state.coverage.slice(offset, offset + 2);
-    const results = await Promise.allSettled(batch.map((scope) => scan(parseScope(scope))));
+  let scannerMac: string | undefined;
+  for (let offset = 0; offset < coverage.length; offset += 2) {
+    options?.signal?.throwIfAborted();
+    const batch = coverage.slice(offset, offset + 2);
+    const results = await Promise.allSettled(batch.map((scope) =>
+      scan({ ...parseScope(scope), alternateAdapters: scope.alternateAdapters }, options)));
     for (const [index, result] of results.entries()) {
       const id = scopeId(batch[index]);
-      if (result.status === "fulfilled") completed.set(id, result.value.devices);
-      else failed.push(id);
+      if (result.status === "fulfilled") {
+        completed.set(id, result.value.devices);
+        scannerMac ??= result.value.scannerMac;
+      } else {
+        failed.push(id);
+      }
     }
   }
+  return { failed, completed, scannerMac, scannedAt: new Date().toISOString() };
+}
 
-  const scannedAt = new Date().toISOString();
+async function collectScan(state: OfficeState) {
+  const { failed, completed, scannedAt } = await collectNetworkDevices(state.coverage);
   const ips = new Map<string, Set<string>>();
   for (const devices of completed.values()) {
     for (const [mac, ip] of devices) {
@@ -204,7 +216,7 @@ async function collectScan(state: OfficeState) {
   return {
     state: {
       ...state, history, lastScan: { scannedAt, failed },
-      lastSuccessfulCount: successfulCount(state) ?? state.lastSuccessfulCount,
+    lastSuccessfulCount: successfulCount(state) ?? state.lastSuccessfulCount,
     },
     online,
   };
@@ -260,6 +272,22 @@ export async function scanOffice() {
   return readingFor(await saveOfficeState(state));
 }
 
+export async function scanHostedOffice(coverage: ScanTarget[], key: string,
+  { includeScanner = false, ...options }: NonNullable<Parameters<typeof scan>[1]> & { includeScanner?: boolean } = {},
+) {
+  const { failed, completed, scannerMac, scannedAt } = await collectNetworkDevices(coverage, options);
+  const devices = new Map<string, string>();
+  for (const rows of completed.values()) {
+    for (const mac of rows.keys()) devices.set(deviceHash(key, mac), mac);
+  }
+  const scannerDeviceId = includeScanner && scannerMac ? deviceHash(key, scannerMac) : null;
+  if (scannerDeviceId && scannerMac) devices.set(scannerDeviceId, scannerMac);
+  return {
+    scannedAt, ok: failed.length === 0 && (!includeScanner || !!scannerDeviceId),
+    deviceIds: [...devices.keys()], macAddresses: Object.fromEntries(devices), scannerDeviceId,
+  };
+}
+
 export async function captureBaseline() {
   const { state, online } = await collectScan(await loadOfficeState());
   if (state.lastScan.failed.length) throw new ScanError("The baseline was not replaced because some networks could not be scanned.");
@@ -295,6 +323,17 @@ function adminList(state: OfficeState): DeviceList {
 
 export async function readDeviceList() {
   return adminList(await loadOfficeState());
+}
+
+export async function exportHostedSettings() {
+  const state = await loadOfficeState();
+  const { coverage, scannedAt, devices } = adminList(state);
+  return {
+    key: state.key, coverage, scannedAt,
+    devices: devices.map(({ id, alias, connectionType, filtered, lastSeenAt }) => ({
+      id, alias, connectionType, filtered, lastSeenAt,
+    })),
+  };
 }
 
 export function updateFilteredDevices(saved: string[], visible: string[], selected: string[]) {

@@ -71,6 +71,7 @@ h1 {
   font-size: .85rem;
   font-weight: 600;
 }
+.previous-count-label[hidden] { display: none; }
 
 .device-icon {
   position: relative;
@@ -153,7 +154,8 @@ button {
 
 button:hover:not(:disabled) { background: var(--blue-hover); }
 :is(button, a, input, select):focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
-button:disabled { opacity: .7; cursor: wait; }
+button:disabled { opacity: .7; cursor: not-allowed; }
+button:disabled[aria-busy="true"] { cursor: wait; }
 .button-secondary { border-color: #c2d0e2; background: #fff; color: var(--blue); }
 .button-secondary:hover:not(:disabled) { background: #f3f7fc; }
 a { color: var(--blue); text-underline-offset: .2em; }
@@ -222,6 +224,14 @@ a { color: var(--blue); text-underline-offset: .2em; }
 .coverage-list li > div { display: flex; flex-wrap: wrap; gap: .35rem; }
 .coverage-list button { min-width: 0; min-height: 2.2rem; padding: .25rem .65rem; font-size: .9rem; }
 .coverage-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .65rem; }
+.hosted-admin-timestamp { margin-top: .75rem; }
+.hosted-coverage-form { margin-top: .5rem; }
+.hosted-coverage-list li { display: grid; gap: .45rem; padding: .65rem 0; }
+.hosted-coverage-list li + li { border-top: 1px solid var(--line); }
+.hosted-coverage-list fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.hosted-coverage-list button { justify-self: start; }
+.hosted-coverage-form > .admin-actions button { min-width: 0; }
+.hosted-coverage-form > .filter-control { margin-block: .6rem .8rem; }
 .device-tabs { display: flex; flex-wrap: wrap; gap: .35rem .55rem; margin-top: 1.35rem; }
 .device-tabs button {
   min-width: 0;
@@ -238,7 +248,7 @@ a { color: var(--blue); text-underline-offset: .2em; }
 .device-summary { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
 .device-summary > span { min-width: 0; overflow-wrap: anywhere; }
 .device-filters small { display: block; margin-top: .25rem; color: var(--muted); }
-.device-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.device-row-actions { display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; gap: .35rem; }
 .device-status { padding: .2rem .45rem; border-radius: .4rem; background: #f1f1f1; color: #545454; font-size: .82rem; }
 .device-status[data-status="online"] { background: #e9f5ed; color: #27633b; }
 .device-edit-button {
