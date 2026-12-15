@@ -8,6 +8,11 @@ const views = ["All devices", "Filtered", "Offline", "Older than 24 hours"];
 let data;
 let view = views[0];
 let busy = false;
+let overviewFilter = "all";
+let editorFilter = "connected";
+let coveragePanel;
+let updateConnections;
+let refreshingConnections = false;
 
 function node(tag, text, className) {
   const item = document.createElement(tag);
@@ -66,7 +71,7 @@ async function save(change, form) {
   report("Saving…", "saving");
   try {
     data = await request("PUT", { revision: data.revision, ...change });
-    render();
+    render(savingCoverage);
     report(savingCoverage ? "Coverage saved." : "Saved.", "success");
   } catch (error) {
     report(error.message, "error");
@@ -116,46 +121,214 @@ function editDevice(device, row) {
 function renderCoverage() {
   const panel = node("details", null, "coverage-settings");
   panel.append(node("summary", "Scan coverage"));
-  panel.open = content.querySelector(".coverage-settings")?.open ?? false;
+  panel.open = coveragePanel?.open ?? false;
+  const editor = node("details", null, "coverage-editor");
+  editor.append(node("summary", "Edit scan coverage"));
+  editor.open = coveragePanel?.querySelector(".coverage-editor")?.open ?? false;
   const form = node("form", null, "hosted-coverage-form");
-  const rows = node("ul", null, "coverage-list hosted-coverage-list");
-  function rowFor(scope) {
-    const row = node("li");
-    const fields = node("fieldset", null, "coverage-fields");
-    const adapter = field("Windows interface", scope.adapter, 120);
-    const subnet = field("Subnet (CIDR)", scope.subnet, 18);
-    const reference = field("Reference IP", scope.reference, 15);
-    for (const [name, fieldData] of Object.entries({ adapter, subnet, reference })) {
-      fieldData.input.name = name;
-      fieldData.input.required = true;
-      fields.append(fieldData.wrapper);
+  const overview = node("ul", null, "coverage-overview");
+  overview.setAttribute("aria-label", "Saved networks");
+  const connectionNote = node("p", null, "note");
+  const editorNote = node("p", null, "note");
+  const groups = [];
+  const groupsContainer = node("div", null, "coverage-groups");
+  const saved = [...new Set(data.coverage.map(({ subnet }) => subnet))];
+  const names = new Map(saved.map((subnet, index) => [
+    subnet, data.networkLabels?.[subnet] || `Network ${index + 1}`,
+  ]));
+  let connections = new Map();
+  let connectionStatus;
+  let nextOrder = data.coverage.length;
+
+  function makeFilter(label) {
+    const wrapper = node("label", label, "coverage-filter");
+    const select = node("select");
+    for (const [value, text] of [["all", "All subnets"], ["connected", "Connected subnets"],
+      ...saved.map((subnet) => [subnet, `${names.get(subnet)} (${subnet})`])]) {
+      const option = node("option", text);
+      option.value = value;
+      select.append(option);
     }
-    row.append(fields, button("Remove subnet", () => row.remove()));
-    rows.append(row);
+    wrapper.append(select);
+    return { wrapper, select };
   }
-  data.coverage.forEach(rowFor);
+  const show = makeFilter("Show");
+  const edit = makeFilter("Show in editor");
+  show.select.value = overviewFilter === "connected" || saved.includes(overviewFilter) ? overviewFilter : "all";
+  edit.select.value = saved.includes(editorFilter) ? editorFilter : editorFilter === "all" ? "all" : "connected";
+
+  function matches(filter, subnet) {
+    if (filter === "all") return true;
+    if (filter === "connected") return connections.get(subnet)?.connected === true;
+    return filter === subnet;
+  }
+
+  function updateOverview() {
+    const visible = saved.filter((subnet) => matches(show.select.value, subnet));
+    overview.replaceChildren(...visible.map((subnet) => {
+      const connection = connections.get(subnet);
+      const connected = connection?.connected === true;
+      const row = node("li", null, "coverage-overview-row");
+      const identity = node("div", null, "coverage-network-name");
+      identity.append(node("strong", names.get(subnet)), node("span", subnet));
+      if (connection?.windowsName || connection?.adapter) {
+        const profile = node("small", connection.currentWindowsName ? "Windows network " :
+          connection.windowsName ? "Last known Windows network " : "Windows interface ");
+        profile.append(node("strong", connection.windowsName || connection.adapter));
+        identity.append(profile);
+      }
+      const badge = node("span", connectionStatus === undefined ? "Checking" : connected ? "Connected" : "Disconnected",
+        "device-status");
+      if (connected) badge.dataset.status = "online";
+      row.append(identity, badge);
+      return row;
+    }));
+    connectionNote.textContent = !saved.length ? "No saved subnets." :
+      !visible.length ? "No connected subnets." :
+      connectionStatus === false ? "Scanner offline. Showing saved coverage." : "";
+    connectionNote.hidden = !connectionNote.textContent;
+  }
+
+  function updateEditor() {
+    let visible = 0;
+    for (const group of groups) {
+      group.container.hidden = Boolean(group.originalSubnet) && !group.dirty &&
+        !matches(edit.select.value, group.originalSubnet);
+      if (!group.container.hidden) visible++;
+    }
+    editorNote.hidden = visible !== 0;
+    editorNote.textContent = edit.select.value === "connected" && saved.length
+      ? "No connected subnets to edit. Choose All subnets to see saved coverage."
+      : "No subnets in this view.";
+  }
+
+  function makeGroup(originalSubnet, scopes) {
+    const title = node("h3", names.get(originalSubnet) || "New subnet");
+    const container = node("section", null, "coverage-group");
+    const label = field("Network label", data.networkLabels?.[originalSubnet] ?? "", 80);
+    const subnet = field("Subnet (CIDR)", originalSubnet, 18);
+    label.input.placeholder = names.get(originalSubnet) || "Optional";
+    subnet.input.required = true;
+    const fields = node("div", null, "coverage-fields coverage-group-fields");
+    fields.append(label.wrapper, subnet.wrapper);
+    container.append(title, fields);
+    const references = new Map();
+    const group = { container, originalSubnet, label: label.input, subnet: subnet.input, references, dirty: false };
+    groups.push(group);
+    for (const { adapter, reference, order } of scopes) {
+      if (!references.has(reference)) {
+        const referenceField = field("Reference IP", reference, 15);
+        referenceField.input.required = true;
+        const groupFields = node("div", null, "coverage-reference");
+        const adapters = [];
+        const rows = node("div", null, "coverage-adapters");
+        function addAdapter(value = "", index = nextOrder++) {
+          const adapterField = field("Windows interface", value, 120);
+          adapterField.input.required = true;
+          const row = node("div", null, "coverage-adapter");
+          const entry = { input: adapterField.input, order: index };
+          adapters.push(entry);
+          row.append(adapterField.wrapper, button("Remove adapter", () => {
+            adapters.splice(adapters.indexOf(entry), 1);
+            row.remove();
+            if (!adapters.length) {
+              references.delete(reference);
+              groupFields.remove();
+              if (!references.size) {
+                groups.splice(groups.indexOf(group), 1);
+                container.remove();
+              }
+            }
+            markDraft();
+            updateEditor();
+          }));
+          rows.append(row);
+          return adapterField.input;
+        }
+        groupFields.append(referenceField.wrapper, rows, button("Add adapter", () => {
+          markDraft();
+          addAdapter().focus();
+        }));
+        references.set(reference, { input: referenceField.input, adapters, addAdapter });
+        container.append(groupFields);
+      }
+      references.get(reference).addAdapter(adapter, order);
+    }
+    function markDraft() {
+      group.dirty = true;
+      coverageStatus.textContent = "";
+    }
+    container.addEventListener("input", markDraft);
+    groupsContainer.append(container);
+    return subnet.input;
+  }
+  const indexedCoverage = data.coverage.map((scope, order) => ({ ...scope, order }));
+  for (const subnet of saved) makeGroup(subnet, indexedCoverage.filter((scope) => scope.subnet === subnet));
+
+  show.select.addEventListener("change", () => {
+    overviewFilter = show.select.value;
+    updateOverview();
+  });
+  edit.select.addEventListener("change", () => {
+    editorFilter = edit.select.value;
+    updateEditor();
+  });
+  updateConnections = ({ networks, scannerOnline }) => {
+    connections = new Map(networks.map((network) => [network.subnet, network]));
+    connectionStatus = scannerOnline;
+    updateOverview();
+    updateEditor();
+  };
+  updateOverview();
+  updateEditor();
   const actions = node("div", null, "admin-actions");
   actions.append(button("Add subnet", () => {
-    rowFor({ adapter: "", subnet: "", reference: "" });
-    rows.lastElementChild.querySelector("input").focus();
+    coverageStatus.textContent = "";
+    const input = makeGroup("", [{ adapter: "", reference: "", order: nextOrder++ }]);
+    updateEditor();
+    input.focus();
   }), node("button", "Save coverage"), coverageStatus);
   const includeScanner = node("input");
   includeScanner.type = "checkbox";
   includeScanner.checked = data.includeScanner === true;
   const scannerOption = node("label", "Include scanner PC in the count", "filter-control");
   scannerOption.prepend(includeScanner);
-  form.append(rows, scannerOption, actions);
+  includeScanner.addEventListener("change", () => { coverageStatus.textContent = ""; });
+  form.append(groupsContainer, scannerOption, actions);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    const coverage = Array.from(rows.children, (row) =>
-      Object.fromEntries(Array.from(row.querySelectorAll("input"), (input) => [input.name, input.value])));
-    void save({ coverage, includeScanner: includeScanner.checked }, form);
+    const scopes = groups.flatMap(({ subnet, references }) => [...references.values()].flatMap(({ input, adapters }) =>
+      adapters.map(({ input: adapter, order }) => ({
+        order, adapter: adapter.value, subnet: subnet.value.trim(), reference: input.value,
+      }))));
+    const coverage = scopes.sort((a, b) => a.order - b.order).map(({ order, ...scope }) => scope);
+    const networkLabels = Object.fromEntries(groups.filter(({ label }) => label.value.trim())
+      .map(({ subnet, label }) => [subnet.value.trim(), label.value]));
+    void save({ coverage, networkLabels, includeScanner: includeScanner.checked }, form);
   });
-  panel.append(form);
+  editor.append(edit.wrapper, editorNote, form);
+  panel.append(show.wrapper, overview, connectionNote, editor);
+  panel.addEventListener("toggle", () => { if (panel.open) void refreshConnections(); });
   return panel;
 }
 
-function render() {
+async function refreshConnections() {
+  if (refreshingConnections || !coveragePanel?.open || document.hidden) return;
+  const panel = coveragePanel;
+  refreshingConnections = true;
+  try {
+    const response = await fetch("/api/admin/networks", { signal: AbortSignal.timeout(8000) });
+    if (!response.ok) return;
+    const result = await response.json();
+    if (panel === coveragePanel) updateConnections(result);
+  } catch {
+    // Keep the existing editor and retry the status check.
+  } finally {
+    refreshingConnections = false;
+  }
+}
+
+function render(rebuildCoverage = false) {
   const tabs = node("div", null, "device-tabs");
   tabs.setAttribute("role", "group");
   tabs.setAttribute("aria-label", "Filter device list");
@@ -183,7 +356,8 @@ function render() {
     const name = node("span");
     const mac = node("small", "MAC address: ");
     mac.append(node("span", device.macAddress || "Unavailable"));
-    const subnets = device.subnets?.join(", ") || "Unavailable";
+    const subnets = device.subnets?.map((subnet) => data.networkLabels?.[subnet]
+      ? `${data.networkLabels[subnet]} (${subnet})` : subnet).join(", ") || "Unavailable";
     name.append(node("strong", label), mac, node("small", `Last known subnet: ${subnets}`),
       node("small", `Connection type: ${types[device.connectionType]}`));
     if (device.lastSeenAt) {
@@ -212,13 +386,18 @@ function render() {
     list.append(row);
   }
   const lastScan = data.scannedAt ? `Last scan ${new Date(data.scannedAt).toLocaleString()}` : "No scans yet";
-  content.replaceChildren(renderCoverage(), node("p", lastScan, "timestamp hosted-admin-timestamp"), tabs,
+  if (!coveragePanel || rebuildCoverage) {
+    coveragePanel = renderCoverage();
+    void refreshConnections();
+  }
+  content.replaceChildren(coveragePanel, node("p", lastScan, "timestamp hosted-admin-timestamp"), tabs,
     devices.length ? list : node("p", data.devices.length ? "No devices in this view." : "No devices saved yet.", "note"));
 }
 
 try {
   data = await request("GET");
   render();
+  setInterval(refreshConnections, 5000);
   tell("");
 } catch (error) {
   tell(error.message, true);
