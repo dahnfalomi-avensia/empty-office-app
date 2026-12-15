@@ -55,6 +55,7 @@ export function adminView(settings) {
   const ids = new Set([...Object.keys(settings.devices), ...Object.keys(settings.details)]);
   return {
     revision: settings.revision, coverage: settings.coverage, scannedAt: settings.scannedAt,
+    networkLabels: settings.networkLabels ?? {},
     includeScanner: settings.includeScanner === true,
     devices: [...ids].map((id) => {
       const lastSeenAt = settings.devices[id] ?? null;
@@ -75,6 +76,14 @@ export function changeSettings(settings, change) {
   const next = { ...settings, revision: crypto.randomUUID() };
   if ("coverage" in change) {
     next.coverage = coverageFrom(change.coverage);
+    const labels = change.networkLabels ?? settings.networkLabels ?? {};
+    if (typeof labels !== "object" || Array.isArray(labels) ||
+        Object.values(labels).some((label) => typeof label !== "string" || label.trim().length > 80)) {
+      throw new Error("Enter network labels of up to 80 characters.");
+    }
+    const subnets = [...new Set(next.coverage.map(({ subnet }) => subnet))];
+    next.networkLabels = Object.fromEntries(subnets.flatMap((subnet) =>
+      typeof labels[subnet] === "string" && labels[subnet].trim() ? [[subnet, labels[subnet].trim()]] : []));
     if ("includeScanner" in change) {
       if (typeof change.includeScanner !== "boolean") throw new Error("Choose whether to include the scanner PC.");
       next.includeScanner = change.includeScanner;

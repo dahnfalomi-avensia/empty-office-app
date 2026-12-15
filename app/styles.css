@@ -262,6 +262,42 @@ a { color: var(--blue); text-underline-offset: .2em; }
 .coverage-settings { margin-top: 1.2rem; padding: .85rem 1rem; border: 1px solid var(--line); border-radius: .65rem; }
 .coverage-settings summary { color: var(--blue); font-weight: 600; cursor: pointer; }
 .coverage-settings .note { margin-top: .5rem; }
+.coverage-filter { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .65rem; margin-block: .7rem .4rem; }
+.coverage-filter select {
+  max-inline-size: 100%;
+  padding: .4rem .6rem;
+  border: 1px solid #aeb9c8;
+  border-radius: .45rem;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+.coverage-overview { max-block-size: 17rem; overflow: auto; list-style: none; margin: 0; padding: 0; }
+.coverage-overview-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  flex-wrap: wrap;
+  gap: .35rem .7rem;
+  padding-block: .55rem;
+  border-bottom: 1px solid var(--line);
+}
+.coverage-network-name { display: flex; flex-wrap: wrap; gap: .15rem .6rem; min-inline-size: 0; overflow-wrap: anywhere; }
+.coverage-network-name span,
+.coverage-network-name small { color: var(--muted); }
+.coverage-network-name small { flex-basis: 100%; }
+.coverage-network-name small strong { color: #253951; }
+.coverage-editor { margin-block-start: .8rem; }
+.coverage-group { margin-block: .55rem; padding-block: .55rem; border-top: 1px solid var(--line); }
+.coverage-group h3 { margin: 0 0 .5rem; font-size: 1rem; }
+.coverage-group-fields { grid-template-columns: repeat(2, minmax(0, 15rem)); }
+.coverage-reference { display: grid; gap: .4rem; margin-block: .55rem; }
+.coverage-reference > label { max-inline-size: 15rem; }
+.coverage-adapters { display: grid; gap: .4rem; }
+.coverage-adapter { display: flex; flex-wrap: wrap; align-items: end; gap: .35rem .55rem; }
+.coverage-adapter > label { flex: 0 1 15rem; min-inline-size: 0; }
+.coverage-reference button { justify-self: start; min-width: 0; min-height: 2.2rem; padding: .25rem .65rem; font-size: .9rem; }
+.coverage-group[hidden] { display: none; }
 .coverage-list { margin: .6rem 0; padding: 0; list-style: none; }
 .coverage-list li { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .5rem; padding: .55rem 0; }
 .coverage-list li > span { overflow-wrap: anywhere; }
@@ -321,8 +357,8 @@ a { color: var(--blue); text-underline-offset: .2em; }
 .filter-control { display: flex; flex-shrink: 0; align-items: center; gap: .35rem; font-size: .9rem; cursor: pointer; }
 .filter-control input { width: 1.1rem; height: 1.1rem; accent-color: var(--blue); }
 .device-editors { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 11rem); gap: .75rem; margin-top: .85rem; }
-.device-editors label, .coverage-fields label { display: grid; gap: .3rem; color: var(--muted); font-size: .9rem; }
-.device-editors input, .device-editors select, .coverage-fields input {
+.device-editors label, .coverage-fields label, .coverage-reference label { display: grid; gap: .3rem; color: var(--muted); font-size: .9rem; }
+.device-editors input, .device-editors select, .coverage-fields input, .coverage-reference input {
   width: 100%;
   min-height: 2.4rem;
   padding: .35rem .55rem;

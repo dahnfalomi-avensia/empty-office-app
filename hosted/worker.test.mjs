@@ -38,7 +38,7 @@ test("the scanner becomes available again after a claimed job loses coverage", a
   assert.equal(polls[2].ready, false);
   assert.deepEqual(polls[2].completed, { id: "job", revision: 1, ok: false });
 });
-const { OfficeScanner } = await import("./worker.mjs").finally(() => hooks.deregister());
+const { OfficeScanner, default: worker } = await import("./worker.mjs").finally(() => hooks.deregister());
 
 test("a whole-office scan keeps device records in admin and shares counts on the office connection", async () => {
   const values = new Map();
@@ -99,10 +99,32 @@ test("a whole-office scan keeps device records in admin and shares counts on the
   assert.equal(switching.canScan, false);
   assert.deepEqual(switching.networks.map(({ connectedName }) => connectedName), ["Office Wi-Fi", null]);
   assert.deepEqual(switching.reading, result.reading);
+  const firstOverview = await (await request("/api/admin/networks")).json();
+  assert.deepEqual(firstOverview.networks.map(({ connected, windowsName }) => [connected, windowsName]),
+    [[true, "Office Wi-Fi"], [false, null]]);
+  await request(poll, "POST", { ...whole, ready: false, networks: [] });
+  const disconnected = await (await request("/api/admin/networks")).json();
+  assert.deepEqual(disconnected.networks.map(({ connected, windowsName, currentWindowsName }) =>
+    [connected, windowsName, currentWindowsName]), [[false, "Office Wi-Fi", false], [false, null, false]]);
   const admin = await (await request("/api/admin/settings")).json();
+  const labelled = await request("/api/admin/settings", "PUT", {
+    revision: admin.revision,
+    coverage: admin.coverage,
+    networkLabels: { [main.subnet]: "  Main network  ", [second.subnet]: "Guest" },
+  });
+  assert.equal(labelled.status, 200);
+  assert.deepEqual((await labelled.json()).networkLabels, { [main.subnet]: "Main network", [second.subnet]: "Guest" });
+  const afterLabels = await (await request(endpoint)).json();
+  assert.deepEqual(afterLabels.reading, result.reading);
+  assert.deepEqual(afterLabels.networks.map(({ label }) => label), ["Main network", "Guest"]);
   assert.deepEqual(Object.fromEntries(admin.devices.map(({ id, subnets }) => [id, subnets])), {
     [mainDevice]: [main.subnet],
     [secondDevice]: [second.subnet],
     [bothDevice]: [main.subnet, second.subnet],
   });
+});
+
+test("network status stays behind administrator sign-in", async () => {
+  const response = await worker.fetch(new Request("https://office.example/api/admin/networks"), {});
+  assert.equal(response.status, 403);
 });

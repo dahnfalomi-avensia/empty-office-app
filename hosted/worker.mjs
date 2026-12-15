@@ -7,6 +7,7 @@ const pollPath = "/api/scanner/poll";
 const scannerSettingsPath = "/api/scanner/settings";
 const importPath = "/api/scanner/import";
 const adminPath = "/api/admin/settings";
+const adminNetworksPath = "/api/admin/networks";
 const scannerTimeout = 25_000;
 const scanTimeout = 120_000;
 const scanCooldown = 8_000;
@@ -28,6 +29,26 @@ export class OfficeScanner extends DurableObject {
     const now = Date.now();
     const state = storage.get("office") ?? { reading: null, job: null, completed: [] };
     const settings = getSettings(storage);
+    const scannerOnline = Boolean(this.heartbeat && this.heartbeat.expires > now);
+    const active = scannerOnline && this.heartbeat.revision === settings.scanRevision ? this.heartbeat.networks : [];
+    const subnets = [...new Set(settings.coverage.map(({ subnet }) => subnet))];
+
+    if (url.pathname === adminNetworksPath) {
+      const profiles = storage.get("networkProfiles") ?? {};
+      return json({
+        scannerOnline,
+        networks: subnets.map((subnet) => {
+          const connection = active.find((network) => network.subnet === subnet);
+          return {
+            subnet,
+            connected: Boolean(connection),
+            windowsName: connection?.windowsName || profiles[subnet] || null,
+            currentWindowsName: Boolean(connection?.windowsName),
+            adapter: connection?.adapter ?? null,
+          };
+        }),
+      });
+    }
 
     if (url.pathname === scannerSettingsPath) return json({ coverage: settings.coverage });
 
@@ -58,9 +79,18 @@ export class OfficeScanner extends DurableObject {
         const reported = reportedNetworks?.find((entry) => entry?.subnet === subnet && entry?.adapter === adapter);
         if (!reported && (!ready || reportedNetworks)) return [];
         const name = typeof reported?.name === "string" ? reported.name.trim().slice(0, 120) : "";
-        return [{ subnet, name: name || adapter }];
+        return [{ subnet, adapter, windowsName: name, name: name || adapter }];
       }) : [];
       this.heartbeat = { address, expires: now + scannerTimeout, ready, needsUpdate, revision: settings.scanRevision, networks };
+      if (scopeMatches) {
+        const previousProfiles = storage.get("networkProfiles") ?? {};
+        const profiles = Object.fromEntries(subnets.flatMap((subnet) => {
+          const name = networks.find((network) => network.subnet === subnet && network.windowsName)?.windowsName ||
+            previousProfiles[subnet];
+          return name ? [[subnet, name]] : [];
+        }));
+        if (JSON.stringify(profiles) !== JSON.stringify(previousProfiles)) storage.put("networkProfiles", profiles);
+      }
       const report = payload.completed;
       let changed = false;
       let observations;
@@ -97,7 +127,6 @@ export class OfficeScanner extends DurableObject {
       return json({ jobId, settings: settingsForScanner(settings) });
     }
 
-    const scannerOnline = Boolean(this.heartbeat && this.heartbeat.expires > now);
     const scannerReady = scannerOnline && this.heartbeat.ready && this.heartbeat.revision === settings.scanRevision;
     const onOfficeConnection = Boolean(address && scannerOnline && address === this.heartbeat.address);
     const canScan = onOfficeConnection && scannerReady;
@@ -121,8 +150,6 @@ export class OfficeScanner extends DurableObject {
     const result = completed ? (completed.ok ? "complete" : "failed") :
       jobId && state.job?.id === jobId && state.job.expires > now ? "pending" : jobId ? "failed" : null;
     const showNetworks = onOfficeConnection || request.headers.get("X-Office-Admin") === "1";
-    const active = scannerOnline && this.heartbeat.revision === settings.scanRevision ? this.heartbeat.networks : [];
-    const subnets = [...new Set(settings.coverage.map(({ subnet }) => subnet))];
     return json({
       reading: state.reading,
       scannerOnline,
@@ -136,7 +163,7 @@ export class OfficeScanner extends DurableObject {
           const count = state.networkCounts?.[subnet] ?? null;
           return {
             subnet,
-            label: `Network ${index + 1}`,
+            label: settings.networkLabels?.[subnet] || `Network ${index + 1}`,
             connectedName: connected?.name ?? null,
             count,
             scannedAt: count === null ? null : state.reading?.scannedAt ?? null,
@@ -201,7 +228,8 @@ export default {
     }
     const scannerWrite = (pathname === pollPath || pathname === importPath) && method === "POST";
     const scannerRoute = scannerWrite || (pathname === scannerSettingsPath && method === "GET");
-    const adminRoute = pathname === adminPath && ["GET", "PUT"].includes(method);
+    const adminRoute = (pathname === adminPath && ["GET", "PUT"].includes(method)) ||
+      (pathname === adminNetworksPath && method === "GET");
     const publicRoute = pathname === scanPath && ["GET", "POST"].includes(method);
     if (!(scannerRoute || adminRoute || publicRoute)) return new Response("Not found", { status: 404 });
 
