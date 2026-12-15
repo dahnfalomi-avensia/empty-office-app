@@ -1,3 +1,5 @@
+import { officeTitle } from "./office-location.mjs";
+
 const root = document.querySelector(".dashboard-card");
 const button = root.querySelector("button");
 const count = root.querySelector(".number");
@@ -32,12 +34,10 @@ connection.className = "scan-detail";
 connection.hidden = true;
 root.querySelector(".scan-details").append(connection);
 
-navigator.geolocation?.getCurrentPosition(({ coords: { latitude, longitude, accuracy } }) => {
-  // Approximate the office area around Lapu-Lapu City locally.
-  const distanceKm = Math.hypot((latitude - 10.31) * 111, (longitude - 123.95) * 109.5);
-  if (distanceKm + accuracy / 1000 <= 20) {
-    root.querySelector("#title").textContent = document.title = "Cebu office";
-  }
+navigator.geolocation?.getCurrentPosition(({ coords }) => {
+  void officeTitle(coords).then((title) => {
+    if (title) root.querySelector("#title").textContent = document.title = title;
+  }).catch(() => {}); // Keep the default title if location data is unavailable.
 }, () => {}, { timeout: 10_000, maximumAge: 60_000 });
 
 const timeLabel = (value) => new Date(value).toLocaleString([], {

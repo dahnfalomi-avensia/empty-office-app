@@ -23,6 +23,8 @@ try {
   await mkdir(assets, { recursive: true });
   await copyFile(new URL("../app/styles.css", import.meta.url), join(assets, "styles.css"));
   await copyFile(new URL("../hosted/dashboard.mjs", import.meta.url), join(assets, "dashboard.mjs"));
+  await copyFile(new URL("../hosted/office-location.mjs", import.meta.url), join(assets, "office-location.mjs"));
+  await copyFile(new URL("../hosted/office-cities.json.gz", import.meta.url), join(assets, "office-cities.json.gz"));
   await copyFile(new URL("../hosted/admin.mjs", import.meta.url), join(assets, "admin.mjs"));
   await writeFile(join(assets, "index.html"), `<!doctype html>
 <html lang="en">
