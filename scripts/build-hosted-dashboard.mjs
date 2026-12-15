@@ -29,7 +29,7 @@ try {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Empty Office</title>
+  <title>Empty Office App</title>
   <link rel="stylesheet" href="/styles.css">
   <script type="module" src="/dashboard.mjs"></script>
 </head>

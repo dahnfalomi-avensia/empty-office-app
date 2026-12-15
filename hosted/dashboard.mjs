@@ -13,6 +13,61 @@ notice.setAttribute("role", "status");
 const endpoint = "/api/office/scan";
 let scanning = false;
 let version = 0;
+let connectionKey;
+let switchingUntil = 0;
+
+const networkPanel = document.createElement("details");
+networkPanel.className = "network-summary";
+networkPanel.hidden = true;
+const summary = document.createElement("summary");
+const total = document.createElement("strong");
+summary.append("Networks", total);
+const networkRows = document.createElement("div");
+networkRows.className = "network-rows";
+networkPanel.append(summary, networkRows);
+notice.after(networkPanel);
+
+const connection = document.createElement("p");
+connection.className = "scan-detail";
+connection.hidden = true;
+root.querySelector(".scan-details").append(connection);
+
+navigator.geolocation?.getCurrentPosition(({ coords: { latitude, longitude, accuracy } }) => {
+  // Approximate the office area around Lapu-Lapu City locally.
+  const distanceKm = Math.hypot((latitude - 10.31) * 111, (longitude - 123.95) * 109.5);
+  if (distanceKm + accuracy / 1000 <= 20) {
+    root.querySelector("#title").textContent = document.title = "Cebu office";
+  }
+}, () => {}, { timeout: 10_000, maximumAge: 60_000 });
+
+const timeLabel = (value) => new Date(value).toLocaleString([], {
+  month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+});
+let networkView;
+function renderNetworks(networks, reading) {
+  networkPanel.hidden = !networks?.length;
+  if (networkPanel.hidden) return;
+  total.textContent = `Total ${reading?.extraDeviceCount ?? "—"}`;
+  const view = JSON.stringify(networks);
+  if (view === networkView) return;
+  networkView = view;
+  networkRows.replaceChildren(...networks.map(({ label, subnet, connectedName, count, scannedAt }) => {
+    const row = document.createElement("div");
+    row.className = "network-row";
+    const name = document.createElement("strong");
+    name.textContent = connectedName || label;
+    const address = document.createElement("span");
+    address.textContent = subnet;
+    const date = document.createElement(scannedAt ? "time" : "span");
+    if (scannedAt) date.dateTime = scannedAt;
+    date.textContent = scannedAt ? `Scanned ${timeLabel(scannedAt)}` : "No scan details";
+    const badge = document.createElement("strong");
+    badge.className = "network-count";
+    badge.textContent = count ?? "—";
+    row.append(name, address, date, badge);
+    return row;
+  }));
+}
 
 fetch("/api/session", { signal: AbortSignal.timeout(8000) })
   .then((response) => response.ok ? response.json() : null)
@@ -34,8 +89,18 @@ async function read(jobId) {
   return response.json();
 }
 
-function render({ reading, scannerOnline, scannerReady, scannerNeedsUpdate, canScan, previous }, message) {
-  button.disabled = !canScan || scanning;
+function render({ reading, scannerOnline, scannerReady, scannerNeedsUpdate, canScan, previous, networks }, message) {
+  const connected = networks?.filter(({ connectedName }) => connectedName) ?? [];
+  const key = networks ? connected.map(({ subnet }) => subnet).join(",") : null;
+  if (connectionKey !== undefined && key !== connectionKey) switchingUntil = Date.now() + 4000;
+  connectionKey = key;
+  const switching = Date.now() < switchingUntil;
+  button.disabled = !canScan || scanning || switching;
+  renderNetworks(networks, reading);
+  connection.hidden = !switching && !networks?.length;
+  connection.dataset.switching = String(switching);
+  connection.textContent = switching ? "Switching network…" :
+    connected.map(({ connectedName, subnet }) => `${connectedName} (${subnet})`).join(" · ") || "No saved network connected";
   button.setAttribute("aria-busy", String(scanning));
   button.textContent = scanning ? "Scanning…" : reading ? "Re-scan" : "Scan";
   badge.hidden = !(reading && previous);
@@ -54,7 +119,7 @@ function render({ reading, scannerOnline, scannerReady, scannerNeedsUpdate, canS
     scannerNeedsUpdate ? "Update the Windows scanner app to include the scanner PC." :
     !scannerReady ? "Connect the scanner to all saved networks." :
     !canScan ? "Connect to the office network to scan." : "";
-  notice.textContent = !scannerOnline ? availability : message ?? availability;
+  notice.textContent = switching ? "" : !scannerOnline ? availability : message ?? availability;
   notice.hidden = !notice.textContent;
 }
 
@@ -122,5 +187,5 @@ window.addEventListener("offline", () => {
   version++;
   disable("Connection lost. Showing the last successful scan.");
 });
-setInterval(refresh, 60_000);
+setInterval(refresh, 4000);
 void refresh();

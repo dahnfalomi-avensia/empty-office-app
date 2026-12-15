@@ -52,7 +52,15 @@ export class OfficeScanner extends DurableObject {
       if (!payload || typeof payload.ready !== "boolean") return json({ error: "Invalid scanner response." }, 400);
       const needsUpdate = settings.includeScanner === true && payload.canIncludeScanner !== true;
       const ready = payload.ready && !needsUpdate && settings.coverage.length > 0 && payload.revision === settings.scanRevision;
-      this.heartbeat = { address, expires: now + scannerTimeout, ready, needsUpdate, revision: settings.scanRevision };
+      const scopeMatches = payload.revision === settings.scanRevision;
+      const reportedNetworks = Array.isArray(payload.networks) ? payload.networks.slice(0, settings.coverage.length) : null;
+      const networks = scopeMatches ? settings.coverage.flatMap(({ subnet, adapter }) => {
+        const reported = reportedNetworks?.find((entry) => entry?.subnet === subnet && entry?.adapter === adapter);
+        if (!reported && (!ready || reportedNetworks)) return [];
+        const name = typeof reported?.name === "string" ? reported.name.trim().slice(0, 120) : "";
+        return [{ subnet, name: name || adapter }];
+      }) : [];
+      this.heartbeat = { address, expires: now + scannerTimeout, ready, needsUpdate, revision: settings.scanRevision, networks };
       const report = payload.completed;
       let changed = false;
       let observations;
@@ -63,6 +71,7 @@ export class OfficeScanner extends DurableObject {
         if (observations) {
           state.reading = observations.reading;
           state.readingRevision = report.revision;
+          state.networkCounts = observations.networkCounts;
         }
         state.completed = [{ id: state.job.id, ok: !!observations, at: now, revision: report.revision }, ...state.completed].slice(0, 8);
         state.job = null;
@@ -90,7 +99,8 @@ export class OfficeScanner extends DurableObject {
 
     const scannerOnline = Boolean(this.heartbeat && this.heartbeat.expires > now);
     const scannerReady = scannerOnline && this.heartbeat.ready && this.heartbeat.revision === settings.scanRevision;
-    const canScan = Boolean(address && scannerReady && address === this.heartbeat.address);
+    const onOfficeConnection = Boolean(address && scannerOnline && address === this.heartbeat.address);
+    const canScan = onOfficeConnection && scannerReady;
 
     if (request.method === "POST") {
       if (!canScan) return json({ error: "Connect to the office network while the scanner is online." }, 403);
@@ -110,6 +120,9 @@ export class OfficeScanner extends DurableObject {
     const completed = jobId && state.completed.find((job) => job.id === jobId);
     const result = completed ? (completed.ok ? "complete" : "failed") :
       jobId && state.job?.id === jobId && state.job.expires > now ? "pending" : jobId ? "failed" : null;
+    const showNetworks = onOfficeConnection || request.headers.get("X-Office-Admin") === "1";
+    const active = scannerOnline && this.heartbeat.revision === settings.scanRevision ? this.heartbeat.networks : [];
+    const subnets = [...new Set(settings.coverage.map(({ subnet }) => subnet))];
     return json({
       reading: state.reading,
       scannerOnline,
@@ -117,6 +130,19 @@ export class OfficeScanner extends DurableObject {
       scannerNeedsUpdate: scannerOnline && settings.includeScanner === true && this.heartbeat.needsUpdate === true,
       canScan,
       result,
+      ...(showNetworks && {
+        networks: subnets.map((subnet, index) => {
+          const connected = active.find((network) => network.subnet === subnet);
+          const count = state.networkCounts?.[subnet] ?? null;
+          return {
+            subnet,
+            label: `Network ${index + 1}`,
+            connectedName: connected?.name ?? null,
+            count,
+            scannedAt: count === null ? null : state.reading?.scannedAt ?? null,
+          };
+        }),
+      }),
       previous: !canScan || state.readingRevision !== settings.scanRevision || state.completed[0]?.ok === false ||
         result === "failed" || now - Date.parse(state.reading?.scannedAt) >= 60_000,
     });
@@ -188,8 +214,12 @@ export default {
     }
     const body = method === "PUT" || scannerWrite ? await limitedBody(request, scannerWrite ? 1_048_576 : 32_768) : undefined;
     if (body === null) return json({ error: "Request is too large." }, 413);
+    const headers = new Headers({ "CF-Connecting-IP": request.headers.get("CF-Connecting-IP") ?? "" });
+    if (publicRoute && method === "GET" && sessionToken(request) && await adminAllowed(request, env)) {
+      headers.set("X-Office-Admin", "1");
+    }
     return env.OFFICE.getByName("beta").fetch(new Request(url, {
-      method, body, headers: { "CF-Connecting-IP": request.headers.get("CF-Connecting-IP") ?? "" },
+      method, body, headers,
     }));
   },
 };

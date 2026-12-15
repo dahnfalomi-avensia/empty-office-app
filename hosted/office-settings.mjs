@@ -140,6 +140,12 @@ export function completeScan(settings, result) {
       if (verified.length) observedSubnets[id] = verified;
     }
   }
+  const counted = ids.filter((id) => !settings.details[id]?.filtered);
+  const networkCounts = result.deviceSubnets && ids.every((id) => observedSubnets[id]?.length)
+    ? Object.fromEntries([...configuredSubnets].map((subnet) => [
+      subnet, counted.filter((id) => observedSubnets[id].includes(subnet)).length,
+    ]))
+    : null;
   return {
     settings: {
       ...settings,
@@ -151,8 +157,9 @@ export function completeScan(settings, result) {
       deviceSubnets: { ...settings.deviceSubnets, ...observedSubnets },
     },
     reading: {
-      extraDeviceCount: ids.filter((id) => !settings.details[id]?.filtered).length,
+      extraDeviceCount: counted.length,
       scannedAt: result.scannedAt,
     },
+    networkCounts,
   };
 }
