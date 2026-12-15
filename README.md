@@ -14,7 +14,7 @@ Only the designated scanner PC needs the application. Employees who use the dash
 
 1. Get **Empty Office Scanner.exe**, the hosted dashboard URL, and the scanner token from your administrator. Share the token separately from the executable.
 2. Open the executable on a Windows PC connected to the configured network. Enter the URL and token at first launch, then leave the console open. The executable includes its runtime and can run without a Git checkout, Node.js, or npm.
-3. Wait for **Ready to scan**, then open the hosted dashboard from the same network and select **Scan now** or **Re-scan**.
+3. Wait for **Ready to scan**, then open the hosted dashboard from the same network and select **Scan** or **Re-scan**. The scanner must be directly connected to every saved subnet at the same time.
 
 The console prints the expected subnet and interface alongside the active Windows adapters when coverage is unavailable. Use `--interfaces` to list adapters and `--configure` to change the URL or token. The console stores its settings in `%LOCALAPPDATA%\Empty Office\scanner.json` for the current Windows user. The beta executable is unsigned and may require IT review on a managed PC.
 
@@ -32,11 +32,13 @@ The build prints the executable path under `.local/windows-scanner-<arch>/`. Bui
 Under **Scan coverage**, enter the exact Windows adapter name, network address and CIDR prefix, and a directly reachable reference IP. For example, an adapter with address `192.168.0.214/24` on the home test network uses subnet `192.168.0.0/24` and reference IP `192.168.0.1`.
 
 - To support Ethernet and Wi-Fi on the same network, add one row per adapter with the same subnet and reference IP. The scanner uses an available adapter and scans that network once. Each distinct configured network needs a reachable adapter.
+- **Manage devices** shows the subnet or subnets where each device was last identified. Devices detected on multiple subnets can list more than one, and a device with no recorded subnet shows **Unavailable** until an updated scanner detects it.
 - Select a device's pencil icon to change its alias, connection type, or whether it is filtered out. The list also shows the MAC address, status, and last-seen time. Older records show **MAC address: Unavailable** until an updated scanner observes them again.
 - Enable **Include scanner PC in the count** to include the scanner itself once per scan. This is off by default and requires the latest scanner executable. A filtered scanner PC remains excluded from the count.
 - The next successful scan applies updated filters and coverage. A failed or incomplete scan leaves the previous successful count visible.
+- After selecting **Save coverage**, look beside the button for confirmation or an error. The dashboard uses the saved coverage once the scanner reports it is ready.
 
-The hosted scanner sends a timestamp, pseudonymous device IDs, and observed MAC addresses. Cloudflare stores them with admin settings in a SQLite Durable Object. MAC addresses and individual device rows are available only in the protected admin view. The scanner sends neither hostnames nor individual device IP addresses in hosted scan results.
+The hosted scanner sends a timestamp, pseudonymous device IDs, observed MAC addresses, and the saved subnets where devices were seen. Cloudflare stores them with admin settings in a SQLite Durable Object. MAC addresses, subnet observations, and individual device rows are available only in the protected admin view. The scanner sends neither hostnames nor individual device IP addresses in hosted scan results.
 
 ## Deploy the hosted dashboard
 
@@ -94,3 +96,5 @@ npm run build:hosted
 ```
 
 Use `npm run build:scanner` on Windows to also check the executable build. Keep generated executables, deployment output, scanner state, and credentials out of Git.
+
+For hosted releases, also run `npm --workspace hosted run build`. Deploy from the merged commit on `main` after checking the pull request. After deployment, check the public dashboard and confirm that the admin page and settings API still require sign-in.

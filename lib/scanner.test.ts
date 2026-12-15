@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { countExtras, updateDeviceDetails, updateFilteredDevices } from "./baseline.ts";
+import { mkdtemp, rm, rmdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { countExtras, scanHostedOffice, updateDeviceDetails, updateFilteredDevices } from "./baseline.ts";
 import { getScope, readReachableDevices } from "./scanner.ts";
 import { selectHostedScanScopes } from "./scan-access.ts";
 import type { NetworkInterfaceInfoIPv4 } from "node:os";
@@ -13,6 +16,34 @@ const settings = {
 const scope = getScope(settings);
 const router = "00-11-22-33-44-55";
 
+test("the hosted scanner records each subnet where a device is detected", {
+  skip: process.platform !== "win32",
+}, async () => {
+  const folder = await mkdtemp(join(tmpdir(), "empty-office-test-"));
+  const scriptPath = join(folder, "neighbors.ps1");
+  const work = { adapter: "Wi-Fi", subnet: "192.168.254.0/24", reference: "192.168.254.254" };
+  const guest = { adapter: "Ethernet", subnet: "192.168.0.0/24", reference: "192.168.0.1" };
+  try {
+    await writeFile(scriptPath, `
+if ($env:OFFICE_INTERFACE -eq 'Wi-Fi') {
+  '{"neighbors":["192.168.254.254 00-11-22-33-44-55 Reachable","192.168.254.9 02-11-22-33-44-55 Reachable"],"localIps":[]}'
+} else {
+  '{"neighbors":["192.168.0.1 00-11-22-33-44-55 Reachable","192.168.0.8 04-11-22-33-44-55 Reachable"],"localIps":[]}'
+}
+`);
+    const result = await scanHostedOffice([work, guest], "a".repeat(64), { scriptPath });
+    assert.equal(result.ok, true);
+    assert.equal(result.deviceIds.length, 3);
+    assert.deepEqual(Object.fromEntries(result.deviceIds.map((id) => [result.macAddresses[id], result.deviceSubnets[id]])), {
+      "00-11-22-33-44-55": [work.subnet, guest.subnet],
+      "02-11-22-33-44-55": [work.subnet],
+      "04-11-22-33-44-55": [guest.subnet],
+    });
+  } finally {
+    await rm(scriptPath, { force: true });
+    await rmdir(folder);
+  }
+});
 test("counts reachable devices once and ignores stale, scanner and off-subnet entries", () => {
   const devices = readReachableDevices([
     `192.168.0.1   ${router}   Reachable`,

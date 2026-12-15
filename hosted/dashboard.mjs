@@ -37,7 +37,7 @@ async function read(jobId) {
 function render({ reading, scannerOnline, scannerReady, scannerNeedsUpdate, canScan, previous }, message) {
   button.disabled = !canScan || scanning;
   button.setAttribute("aria-busy", String(scanning));
-  button.textContent = scanning ? "Scanning…" : reading ? "Re-scan" : "Scan now";
+  button.textContent = scanning ? "Scanning…" : reading ? "Re-scan" : "Scan";
   badge.hidden = !(reading && previous);
   count.textContent = reading?.extraDeviceCount ?? "—";
   count.dataset.previous = String(!badge.hidden);
@@ -48,11 +48,11 @@ function render({ reading, scannerOnline, scannerReady, scannerNeedsUpdate, canS
     time.textContent = new Date(reading.scannedAt).toLocaleString([], {
       month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
     });
-    footer.replaceChildren("Last successful scan ", time);
+    footer.replaceChildren("Last scan ", time);
   }
   const availability = !scannerOnline ? "Scanner offline." :
     scannerNeedsUpdate ? "Update the Windows scanner app to include the scanner PC." :
-    !scannerReady ? "Scanner online. Waiting for the configured office network." :
+    !scannerReady ? "Connect the scanner to all saved networks." :
     !canScan ? "Connect to the office network to scan." : "";
   notice.textContent = !scannerOnline ? availability : message ?? availability;
   notice.hidden = !notice.textContent;
@@ -61,7 +61,7 @@ function render({ reading, scannerOnline, scannerReady, scannerNeedsUpdate, canS
 function disable(message) {
   button.disabled = true;
   button.setAttribute("aria-busy", "false");
-  button.textContent = footer.querySelector("time") ? "Re-scan" : "Scan now";
+  button.textContent = footer.querySelector("time") ? "Re-scan" : "Scan";
   badge.hidden = !footer.querySelector("time");
   count.dataset.previous = String(!badge.hidden);
   notice.textContent = message;

@@ -63,6 +63,7 @@ export function adminView(settings) {
         : "unknown";
       return {
         id, lastSeenAt, status, macAddress: settings.macAddresses?.[id] ?? null,
+        subnets: settings.deviceSubnets?.[id] ?? [],
         isScanner: id === settings.scannerDeviceId,
         ...(settings.details[id] ?? { alias: "", connectionType: "unknown", filtered: false }),
       };
@@ -126,10 +127,17 @@ export function completeScan(settings, result) {
   if (settings.includeScanner === true && !scannerDeviceId) return null;
   const ids = scannerDeviceId ? reportedIds : reportedIds.filter((id) => id !== reportedScanner);
   const observedMacs = {};
+  const observedSubnets = {};
+  const configuredSubnets = new Set(settings.coverage.map(({ subnet }) => subnet));
   for (const id of ids) {
     const mac = result.macAddresses?.[id];
     if (typeof mac === "string" && macPattern.test(mac)) {
       observedMacs[id] = mac.replaceAll("-", ":").toUpperCase();
+    }
+    const subnets = result.deviceSubnets?.[id];
+    if (Array.isArray(subnets)) {
+      const verified = [...new Set(subnets.filter((subnet) => configuredSubnets.has(subnet)))];
+      if (verified.length) observedSubnets[id] = verified;
     }
   }
   return {
@@ -140,6 +148,7 @@ export function completeScan(settings, result) {
       scannerDeviceId,
       devices: { ...settings.devices, ...Object.fromEntries(ids.map((id) => [id, result.scannedAt])) },
       macAddresses: { ...settings.macAddresses, ...observedMacs },
+      deviceSubnets: { ...settings.deviceSubnets, ...observedSubnets },
     },
     reading: {
       extraDeviceCount: ids.filter((id) => !settings.details[id]?.filtered).length,

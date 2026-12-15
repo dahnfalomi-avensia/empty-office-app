@@ -143,7 +143,7 @@ export function ScanDashboard({ coverage, canManageDevices, hosted = false, init
         </div>
         <button type="button" onClick={scan} disabled={!canScan || status === "scanning"} aria-busy={status === "scanning"}
           aria-describedby={!canScan ? "scan-access-note" : undefined}>
-          {status === "scanning" ? "Scanning…" : reading || attempted ? "Re-scan" : "Scan now"}
+          {status === "scanning" ? "Scanning…" : reading || attempted ? "Re-scan" : "Scan"}
         </button>
         {!canScan && (
           <p id="scan-access-note" className="status">

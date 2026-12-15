@@ -276,15 +276,27 @@ export async function scanHostedOffice(coverage: ScanTarget[], key: string,
   { includeScanner = false, ...options }: NonNullable<Parameters<typeof scan>[1]> & { includeScanner?: boolean } = {},
 ) {
   const { failed, completed, scannerMac, scannedAt } = await collectNetworkDevices(coverage, options);
-  const devices = new Map<string, string>();
-  for (const rows of completed.values()) {
-    for (const mac of rows.keys()) devices.set(deviceHash(key, mac), mac);
+  const devices = new Map<string, { mac: string; subnets: Set<string> }>();
+  const scannedSubnets = new Set<string>();
+  for (const scope of coverage) {
+    const rows = completed.get(scopeId(scope));
+    if (!rows) continue;
+    scannedSubnets.add(scope.subnet);
+    for (const mac of rows.keys()) {
+      const id = deviceHash(key, mac);
+      const device = devices.get(id) ?? { mac, subnets: new Set<string>() };
+      device.subnets.add(scope.subnet);
+      devices.set(id, device);
+    }
   }
   const scannerDeviceId = includeScanner && scannerMac ? deviceHash(key, scannerMac) : null;
-  if (scannerDeviceId && scannerMac) devices.set(scannerDeviceId, scannerMac);
+  if (scannerDeviceId && scannerMac) devices.set(scannerDeviceId, { mac: scannerMac, subnets: scannedSubnets });
   return {
     scannedAt, ok: failed.length === 0 && (!includeScanner || !!scannerDeviceId),
-    deviceIds: [...devices.keys()], macAddresses: Object.fromEntries(devices), scannerDeviceId,
+    deviceIds: [...devices.keys()],
+    macAddresses: Object.fromEntries([...devices].map(([id, { mac }]) => [id, mac])),
+    deviceSubnets: Object.fromEntries([...devices].map(([id, { subnets }]) => [id, [...subnets]])),
+    scannerDeviceId,
   };
 }
 
