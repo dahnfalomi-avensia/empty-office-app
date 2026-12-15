@@ -16,37 +16,34 @@ const settings = {
 const scope = getScope(settings);
 const router = "00-11-22-33-44-55";
 
-test("a reachable-network scan keeps verified networks when another reference fails", {
+test("the hosted scanner records each subnet where a device is detected", {
   skip: process.platform !== "win32",
 }, async () => {
   const folder = await mkdtemp(join(tmpdir(), "empty-office-test-"));
   const scriptPath = join(folder, "neighbors.ps1");
-  const primary = { adapter: "Wi-Fi", subnet: "192.168.254.0/24", reference: "192.168.254.254" };
-  const secondary = { adapter: "Ethernet", subnet: "192.168.0.0/24", reference: "192.168.0.1" };
+  const work = { adapter: "Wi-Fi", subnet: "192.168.254.0/24", reference: "192.168.254.254" };
+  const guest = { adapter: "Ethernet", subnet: "192.168.0.0/24", reference: "192.168.0.1" };
   try {
     await writeFile(scriptPath, `
 if ($env:OFFICE_INTERFACE -eq 'Wi-Fi') {
-  '{"neighbors":["192.168.254.254 00-11-22-33-44-55 Reachable"],"localIps":[]}'
+  '{"neighbors":["192.168.254.254 00-11-22-33-44-55 Reachable","192.168.254.9 02-11-22-33-44-55 Reachable"],"localIps":[]}'
 } else {
-  '{"neighbors":[],"localIps":[]}'
+  '{"neighbors":["192.168.0.1 00-11-22-33-44-55 Reachable","192.168.0.8 04-11-22-33-44-55 Reachable"],"localIps":[]}'
 }
 `);
-    const key = "a".repeat(64);
-    const targets = [primary, secondary];
-    const whole = await scanHostedOffice(targets, key, { scriptPath });
-    assert.equal(whole.ok, false);
-    const partial = await scanHostedOffice(targets, key, { scriptPath, partial: true });
-    assert.equal(partial.ok, true);
-    assert.equal(partial.deviceIds.length, 1);
-    assert.deepEqual("scannedScopes" in partial && partial.scannedScopes, [
-      { subnet: primary.subnet, reference: primary.reference },
-    ]);
+    const result = await scanHostedOffice([work, guest], "a".repeat(64), { scriptPath });
+    assert.equal(result.ok, true);
+    assert.equal(result.deviceIds.length, 3);
+    assert.deepEqual(Object.fromEntries(result.deviceIds.map((id) => [result.macAddresses[id], result.deviceSubnets[id]])), {
+      "00-11-22-33-44-55": [work.subnet, guest.subnet],
+      "02-11-22-33-44-55": [work.subnet],
+      "04-11-22-33-44-55": [guest.subnet],
+    });
   } finally {
     await rm(scriptPath, { force: true });
     await rmdir(folder);
   }
 });
-
 test("counts reachable devices once and ignores stale, scanner and off-subnet entries", () => {
   const devices = readReachableDevices([
     `192.168.0.1   ${router}   Reachable`,

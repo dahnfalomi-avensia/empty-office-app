@@ -15,7 +15,7 @@ const hooks = registerHooks({
 });
 const { OfficeScanner } = await import("./worker.mjs").finally(() => hooks.deregister());
 
-test("a reachable-network scan reports its coverage and preserves the whole-office reading", async () => {
+test("a whole-office scan shows observed subnets only in Manage devices", async () => {
   const values = new Map();
   const scanner = new OfficeScanner({
     storage: {
@@ -39,62 +39,35 @@ test("a reachable-network scan reports its coverage and preserves the whole-offi
   assert.equal(saved.status, 200);
   const revision = (await saved.json()).revision;
   const whole = { ready: true, available: true, revision };
-  const reachable = { ...whole, ready: false, partialReady: true };
   const scannedAt = new Date().toISOString();
-  const fullDevices = ["a".repeat(64), "b".repeat(64)];
+  const [mainDevice, secondDevice, bothDevice] = ["a".repeat(64), "b".repeat(64), "c".repeat(64)];
 
+  await request(poll, "POST", { ...whole, ready: false });
+  assert.equal((await request(endpoint, "POST")).status, 403);
   await request(poll, "POST", whole);
   const wholeJob = (await (await request(endpoint, "POST")).json()).jobId;
   assert.equal((await (await request(poll, "POST", whole)).json()).jobId, wholeJob);
   await request(poll, "POST", {
-    ...whole, completed: { id: wholeJob, revision, ok: true, scannedAt, deviceIds: fullDevices },
-  });
-
-  await request(poll, "POST", reachable);
-  assert.equal((await request(endpoint, "POST")).status, 403);
-  assert.equal((await request(endpoint + "?mode=partial", "POST", undefined, "203.0.113.2")).status, 403);
-  const start = await request(endpoint + "?mode=partial", "POST");
-  assert.equal(start.status, 202);
-  const { jobId } = await start.json();
-  const claim = await (await request(poll, "POST", reachable)).json();
-  assert.equal(claim.jobId, jobId);
-  assert.equal(claim.jobMode, "partial");
-  await request(poll, "POST", {
-    ...reachable,
+    ...whole,
     completed: {
-      id: jobId, revision, ok: true, scannedAt, deviceIds: ["c".repeat(64)], scannedScopes: [main],
+      id: wholeJob, revision, ok: true, scannedAt,
+      deviceIds: [mainDevice, secondDevice, bothDevice, bothDevice],
+      deviceSubnets: {
+        [mainDevice]: [main.subnet, "10.0.0.0/24"],
+        [secondDevice]: [second.subnet],
+        [bothDevice]: [main.subnet, second.subnet, main.subnet],
+      },
     },
   });
 
-  const result = await (await request(endpoint + "?job=" + jobId)).json();
+  const result = await (await request(endpoint + "?job=" + wholeJob)).json();
   assert.equal(result.result, "complete");
-  assert.deepEqual(result.reading, { extraDeviceCount: 2, scannedAt });
-  assert.deepEqual(result.partialReading, { extraDeviceCount: 1, scannedAt, subnets: [main.subnet] });
-  const otherNetwork = await (await request(endpoint + "?job=" + jobId, "GET", undefined, "203.0.113.2")).json();
-  assert.equal(otherNetwork.partialReading, undefined);
+  assert.deepEqual(result.reading, { extraDeviceCount: 3, scannedAt });
+  assert.equal(JSON.stringify(result).includes(main.subnet), false);
   const admin = await (await request("/api/admin/settings")).json();
-  assert.deepEqual(admin.devices.map(({ id }) => id).sort(), fullDevices);
-
-  const invalidJob = (await (await request(endpoint + "?mode=partial", "POST")).json()).jobId;
-  await request(poll, "POST", reachable);
-  await request(poll, "POST", {
-    ...reachable,
-    completed: {
-      id: invalidJob, revision, ok: true, scannedAt, deviceIds: [], scannedScopes: [main, second],
-    },
+  assert.deepEqual(Object.fromEntries(admin.devices.map(({ id, subnets }) => [id, subnets])), {
+    [mainDevice]: [main.subnet],
+    [secondDevice]: [second.subnet],
+    [bothDevice]: [main.subnet, second.subnet],
   });
-  const rejected = await (await request(endpoint + "?job=" + invalidJob)).json();
-  assert.equal(rejected.result, "failed");
-  assert.equal(rejected.partialReading, undefined);
-  assert.deepEqual(rejected.reading, result.reading);
-
-  const pending = await request(endpoint + "?mode=partial", "POST");
-  assert.equal(pending.status, 202);
-  const pendingJob = (await pending.json()).jobId;
-  await request(poll, "POST", whole);
-  assert.equal((await (await request(endpoint + "?job=" + pendingJob)).json()).result, "failed");
-  const restored = await (await request(endpoint)).json();
-  assert.equal(restored.canScan, true);
-  assert.equal(restored.canScanPartial, false);
-  assert.equal((await request(endpoint, "POST")).status, 202);
 });

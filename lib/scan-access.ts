@@ -4,7 +4,7 @@ import { readCoverage } from "./baseline.ts";
 import { isDirectLocalRequest } from "./office-api.ts";
 import { parseScope } from "./scanner.ts";
 import type { NetworkScope } from "./scanner.ts";
-import { numberFromIp, scanScopeKey } from "./network-scope.ts";
+import { numberFromIp } from "./network-scope.ts";
 
 function isInRanges(address: string, configured: string) {
   const addressType = isIP(address);
@@ -58,7 +58,7 @@ export function selectHostedScanScopes(coverage: NetworkScope[], interfaces = ne
   const groups = new Map<string, NetworkScope[]>();
   for (const scope of coverage) {
     const normalized = parseScope(scope);
-    const id = scanScopeKey(normalized);
+    const id = `${normalized.subnet}|${normalized.reference}`;
     const group = groups.get(id) ?? [];
     group.push(scope);
     groups.set(id, group);

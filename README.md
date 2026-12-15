@@ -4,9 +4,9 @@ Empty Office helps the last person to leave check whether other devices are stil
 
 ## Use the hosted beta
 
-- [Dashboard](https://empty-office-beta.dahnfalomi.workers.dev) shows **Whole-office devices detected**, the last whole-office scan time, and scan availability. Anyone with the link can view the count. **Previous scan** labels a saved reading when it is no longer fresh or a newer whole-office scan could not complete.
+- [Dashboard](https://empty-office-beta.dahnfalomi.workers.dev) shows **Devices detected**, the last successful scan time, and scan availability. Anyone with the link can view the count. **Previous scan** labels a saved reading when it is no longer fresh or a newer scan could not complete.
 - [Manage devices](https://empty-office-beta.dahnfalomi.workers.dev/admin) requires Cloudflare Access sign-in. Admins can review device history and save aliases, connection types, filters, and scan coverage while the scanner is offline.
-- Scan controls are available when the Windows scanner is ready for that scan and the browser and scanner share the same public IP address. When the scanner is off, the dashboard keeps showing the saved whole-office result. Device counts approximate network presence. One person may have several visible devices or none at all.
+- The **Scan** button is available when the Windows scanner is ready and the browser and scanner share the same public IP address. When the scanner is off, the dashboard keeps showing the saved result. Device counts approximate network presence. One person may have several visible devices or none at all.
 
 ## Set up the Windows scanner
 
@@ -14,7 +14,7 @@ Only the designated scanner PC needs the application. Employees who use the dash
 
 1. Get **Empty Office Scanner.exe**, the hosted dashboard URL, and the scanner token from your administrator. Share the token separately from the executable.
 2. Open the executable on a Windows PC connected to the configured network. Enter the URL and token at first launch, then leave the console open. The executable includes its runtime and can run without a Git checkout, Node.js, or npm.
-3. Wait for **Ready to scan**, then open the hosted dashboard from the same network and select **Scan whole office** or **Re-scan whole office**.
+3. Wait for **Ready to scan**, then open the hosted dashboard from the same network and select **Scan** or **Re-scan**. The scanner must be directly connected to every saved subnet at the same time.
 
 The console prints the expected subnet and interface alongside the active Windows adapters when coverage is unavailable. Use `--interfaces` to list adapters and `--configure` to change the URL or token. The console stores its settings in `%LOCALAPPDATA%\Empty Office\scanner.json` for the current Windows user. The beta executable is unsigned and may require IT review on a managed PC.
 
@@ -32,12 +32,12 @@ The build prints the executable path under `.local/windows-scanner-<arch>/`. Bui
 Under **Scan coverage**, enter the exact Windows adapter name, network address and CIDR prefix, and a directly reachable reference IP. For example, an adapter with address `192.168.0.214/24` on the home test network uses subnet `192.168.0.0/24` and reference IP `192.168.0.1`.
 
 - To support Ethernet and Wi-Fi on the same network, add one row per adapter with the same subnet and reference IP. The scanner uses an available adapter and scans that network once. Each distinct configured network needs a reachable adapter.
-- A whole-office scan requires all saved networks. If your scanner is connected to only some of them, select **Scan reachable networks**. The dashboard shows the partial count and scanned subnets separately from the last whole-office count. The partial scan leaves saved coverage and device history intact.
+- **Manage devices** shows the subnet or subnets where each device was last identified. Devices detected on multiple subnets can list more than one, and a device with no recorded subnet shows **Unavailable** until an updated scanner detects it.
 - Select a device's pencil icon to change its alias, connection type, or whether it is filtered out. The list also shows the MAC address, status, and last-seen time. Older records show **MAC address: Unavailable** until an updated scanner observes them again.
 - Enable **Include scanner PC in the count** to include the scanner itself once per scan. This is off by default and requires the latest scanner executable. A filtered scanner PC remains excluded from the count.
 - The next successful scan applies updated filters and coverage. A failed or incomplete scan leaves the previous successful count visible.
 
-For whole-office scans, the hosted scanner sends a timestamp, pseudonymous device IDs, and observed MAC addresses. Cloudflare stores them with admin settings in a SQLite Durable Object. MAC addresses and individual device rows are available only in the protected admin view. For partial scans, the scanner sends the timestamp, pseudonymous device IDs, and scanned subnet coverage. The scanner sends neither hostnames nor individual device IP addresses in hosted scan results.
+The hosted scanner sends a timestamp, pseudonymous device IDs, observed MAC addresses, and the saved subnets where devices were seen. Cloudflare stores them with admin settings in a SQLite Durable Object. MAC addresses, subnet observations, and individual device rows are available only in the protected admin view. The scanner sends neither hostnames nor individual device IP addresses in hosted scan results.
 
 ## Deploy the hosted dashboard
 

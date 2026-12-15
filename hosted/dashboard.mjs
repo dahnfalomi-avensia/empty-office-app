@@ -1,7 +1,5 @@
 const root = document.querySelector(".dashboard-card");
 const button = root.querySelector("button");
-const partialButton = root.querySelector("#scan-reachable");
-const partialResult = root.querySelector("#reachable-scan-result");
 const count = root.querySelector(".number");
 const footer = root.querySelector(".scan-detail > span:last-child");
 const notice = root.querySelector("#scan-access-note");
@@ -36,14 +34,10 @@ async function read(jobId) {
   return response.json();
 }
 
-function render({ reading, scannerOnline, scannerReady, scannerNeedsUpdate, canScan, canScanPartial, previous }, message) {
+function render({ reading, scannerOnline, scannerReady, scannerNeedsUpdate, canScan, previous }, message) {
   button.disabled = !canScan || scanning;
-  button.setAttribute("aria-busy", "false");
-  button.textContent = reading ? "Re-scan whole office" : "Scan whole office";
-  partialButton.disabled = !canScanPartial || scanning;
-  partialButton.hidden = !canScanPartial;
-  partialButton.setAttribute("aria-busy", "false");
-  partialButton.textContent = "Scan reachable networks";
+  button.setAttribute("aria-busy", String(scanning));
+  button.textContent = scanning ? "Scanning…" : reading ? "Re-scan" : "Scan";
   badge.hidden = !(reading && previous);
   count.textContent = reading?.extraDeviceCount ?? "—";
   count.dataset.previous = String(!badge.hidden);
@@ -54,12 +48,11 @@ function render({ reading, scannerOnline, scannerReady, scannerNeedsUpdate, canS
     time.textContent = new Date(reading.scannedAt).toLocaleString([], {
       month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
     });
-    footer.replaceChildren("Last whole-office scan ", time);
+    footer.replaceChildren("Last scan ", time);
   }
   const availability = !scannerOnline ? "Scanner offline." :
     scannerNeedsUpdate ? "Update the Windows scanner app to include the scanner PC." :
-    canScanPartial ? "Some office networks are unavailable. Only a partial scan is available." :
-    !scannerReady ? "Scanner online. Waiting for the configured office network." :
+    !scannerReady ? "Connect the scanner to all saved networks." :
     !canScan ? "Connect to the office network to scan." : "";
   notice.textContent = !scannerOnline ? availability : message ?? availability;
   notice.hidden = !notice.textContent;
@@ -67,10 +60,8 @@ function render({ reading, scannerOnline, scannerReady, scannerNeedsUpdate, canS
 
 function disable(message) {
   button.disabled = true;
-  partialButton.disabled = true;
-  partialButton.hidden = true;
   button.setAttribute("aria-busy", "false");
-  button.textContent = footer.querySelector("time") ? "Re-scan whole office" : "Scan whole office";
+  button.textContent = footer.querySelector("time") ? "Re-scan" : "Scan";
   badge.hidden = !footer.querySelector("time");
   count.dataset.previous = String(!badge.hidden);
   notice.textContent = message;
@@ -88,23 +79,18 @@ async function refresh() {
   }
 }
 
-async function scan(partial) {
-  const activeButton = partial ? partialButton : button;
-  if (activeButton.disabled || scanning) return;
+button.addEventListener("click", async () => {
+  if (button.disabled || scanning) return;
   version++;
   scanning = true;
   button.disabled = true;
-  partialButton.disabled = true;
-  partialResult.hidden = true;
-  activeButton.setAttribute("aria-busy", "true");
-  activeButton.textContent = "Scanning…";
+  button.setAttribute("aria-busy", "true");
+  button.textContent = "Scanning…";
   notice.hidden = false;
   notice.textContent = "Waiting for the office scanner…";
   let message;
   try {
-    const response = await fetch(partial ? endpoint + "?mode=partial" : endpoint, {
-      method: "POST", signal: AbortSignal.timeout(8_000),
-    });
+    const response = await fetch(endpoint, { method: "POST", signal: AbortSignal.timeout(8_000) });
     const { jobId, error } = await response.json();
     if (!response.ok || !jobId) throw new Error(error ?? "Could not start a scan.");
     const deadline = Date.now() + 125_000;
@@ -113,14 +99,7 @@ async function scan(partial) {
       const status = await read(jobId);
       if (status.result === "pending") continue;
       scanning = false;
-      if (status.partialReading) {
-        const { extraDeviceCount, scannedAt, subnets } = status.partialReading;
-        const time = new Date(scannedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-        partialResult.textContent = `Partial scan at ${time}: ${extraDeviceCount} devices on ${subnets.join(", ")}.`;
-        partialResult.hidden = false;
-      }
-      render(status, status.result === "complete" ? (partial ? undefined : "Whole-office scan complete.") :
-        "The scan did not complete.");
+      render(status, status.result === "complete" ? "Scan complete." : "The scan did not complete.");
       return;
     }
     message = "The scanner did not respond in time.";
@@ -134,10 +113,7 @@ async function scan(partial) {
   } catch {
     disable(message);
   }
-}
-
-button.addEventListener("click", () => void scan(false));
-partialButton.addEventListener("click", () => void scan(true));
+});
 
 window.addEventListener("focus", refresh);
 document.addEventListener("visibilitychange", refresh);

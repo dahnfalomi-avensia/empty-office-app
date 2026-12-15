@@ -6,10 +6,6 @@ export type NetworkScope = {
   reference: string;
 };
 
-export function scanScopeKey({ subnet, reference }: Pick<NetworkScope, "subnet" | "reference">) {
-  return `${subnet}|${reference}`;
-}
-
 export function numberFromIp(ip: string) {
   return ip.split(".").reduce((value, octet) => value * 256 + Number(octet), 0);
 }

@@ -1,6 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
 import { verifyOfficeAdmin } from "../lib/cloudflare-access.ts";
-import { scanScopeKey } from "../lib/network-scope.ts";
 import { adminView, changeSettings, completeScan, getSettings, importSettings, settingsForScanner } from "./office-settings.mjs";
 
 const scanPath = "/api/office/scan";
@@ -14,15 +13,6 @@ const scanCooldown = 8_000;
 
 function json(body, status = 200) {
   return Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
-}
-
-function partialSubnets(coverage, scopes) {
-  if (!Array.isArray(scopes) || scopes.length === 0) return null;
-  const available = new Map(coverage.map((scope) => [scanScopeKey(scope), scope.subnet]));
-  const scanned = new Set(scopes.map((scope) => scope && scanScopeKey(scope)));
-  if (scanned.size !== scopes.length || scanned.size >= available.size ||
-    [...scanned].some((scope) => !available.has(scope))) return null;
-  return [...new Set([...scanned].map((scope) => available.get(scope)))];
 }
 
 export class OfficeScanner extends DurableObject {
@@ -61,89 +51,63 @@ export class OfficeScanner extends DurableObject {
     if (url.pathname === pollPath) {
       if (!payload || typeof payload.ready !== "boolean") return json({ error: "Invalid scanner response." }, 400);
       const needsUpdate = settings.includeScanner === true && payload.canIncludeScanner !== true;
-      const current = !needsUpdate && settings.coverage.length > 0 && payload.revision === settings.scanRevision;
-      const ready = current && payload.ready;
-      const partialReady = current && !ready && payload.partialReady === true;
-      this.heartbeat = { address, expires: now + scannerTimeout, ready, partialReady, needsUpdate, revision: settings.scanRevision };
+      const ready = payload.ready && !needsUpdate && settings.coverage.length > 0 && payload.revision === settings.scanRevision;
+      this.heartbeat = { address, expires: now + scannerTimeout, ready, needsUpdate, revision: settings.scanRevision };
       const report = payload.completed;
       let changed = false;
       let observations;
       if (state.job?.claimed && state.job.id === report?.id) {
-        const { id, mode, address: requestAddress } = state.job;
         const valid = report.ok === true && state.job.revision === report.revision &&
           report.revision === settings.scanRevision && state.job.expires > now;
-        const partial = mode === "partial";
-        const subnets = valid && partial ? partialSubnets(settings.coverage, report.scannedScopes) : null;
-        observations = valid && (!partial || subnets) ? completeScan(settings, report, { partial }) : null;
-        if (observations && !partial) {
+        observations = valid ? completeScan(settings, report) : null;
+        if (observations) {
           state.reading = observations.reading;
           state.readingRevision = report.revision;
         }
-        const completed = { id, mode, ok: !!observations, at: now, revision: report.revision };
-        if (partial && observations) completed.partialReading = { ...observations.reading, subnets };
-        if (partial) completed.address = requestAddress;
-        state.completed = [completed, ...state.completed].slice(0, 8);
+        state.completed = [{ id: state.job.id, ok: !!observations, at: now, revision: report.revision }, ...state.completed].slice(0, 8);
+        state.job = null;
+        changed = true;
+      }
+      if (state.job && (state.job.expires <= now || state.job.revision !== settings.scanRevision)) {
+        state.completed = [{ id: state.job.id, ok: false, at: now }, ...state.completed].slice(0, 8);
         state.job = null;
         changed = true;
       }
       let jobId = null;
-      let jobMode;
-      if (state.job) {
-        const { id, mode, address: requestAddress, revision, expires, claimed } = state.job;
-        const idle = !claimed && payload.available === true;
-        const canClaim = mode === "partial" ? partialReady && requestAddress === address : ready;
-        if (expires <= now || revision !== settings.scanRevision || (idle && current && !canClaim)) {
-          state.completed = [{ id, mode, address: requestAddress, ok: false, at: now }, ...state.completed].slice(0, 8);
-          state.job = null;
-          changed = true;
-        } else if (idle && canClaim) {
-          state.job.claimed = true;
-          jobId = id;
-          jobMode = mode;
-          changed = true;
-        }
+      if (ready && payload.available === true && state.job && !state.job.claimed) {
+        state.job.claimed = true;
+        jobId = state.job.id;
+        changed = true;
       }
       if (changed) {
         this.ctx.storage.transactionSync(() => {
-          if (observations?.settings) storage.put("settings", observations.settings);
+          if (observations) storage.put("settings", observations.settings);
           storage.put("office", state);
         });
       }
-      return json({ jobId, jobMode, settings: settingsForScanner(settings) });
+      return json({ jobId, settings: settingsForScanner(settings) });
     }
 
     const scannerOnline = Boolean(this.heartbeat && this.heartbeat.expires > now);
-    const currentScanner = scannerOnline && this.heartbeat.revision === settings.scanRevision;
-    const scannerReady = currentScanner && this.heartbeat.ready;
-    const sameNetwork = Boolean(address && currentScanner && address === this.heartbeat.address);
-    const canScan = sameNetwork && scannerReady;
-    const canScanPartial = sameNetwork && this.heartbeat.partialReady;
-    const previous = state.completed.find((job) => job.mode !== "partial");
+    const scannerReady = scannerOnline && this.heartbeat.ready && this.heartbeat.revision === settings.scanRevision;
+    const canScan = Boolean(address && scannerReady && address === this.heartbeat.address);
 
     if (request.method === "POST") {
-      const partial = url.searchParams.get("mode") === "partial";
-      if (!(partial ? canScanPartial : canScan)) {
-        return json({ error: partial ? "A reachable-network scan is no longer available." :
-          "Connect to the office network while the scanner is online." }, 403);
-      }
+      if (!canScan) return json({ error: "Connect to the office network while the scanner is online." }, 403);
       if (state.job && state.job.expires > now && state.job.revision === settings.scanRevision) {
-        if (partial !== (state.job.mode === "partial") || (partial && state.job.address !== address)) {
-          return json({ error: "Another scan is in progress. Try again when it finishes." }, 409);
-        }
         return json({ jobId: state.job.id }, 202);
       }
-      if (!partial && previous?.ok && previous.revision === settings.scanRevision && now - previous.at < scanCooldown) {
+      const previous = state.completed[0];
+      if (previous?.ok && previous.revision === settings.scanRevision && now - previous.at < scanCooldown) {
         return json({ jobId: previous.id }, 202);
       }
       state.job = { id: crypto.randomUUID(), expires: now + scanTimeout, claimed: false, revision: settings.scanRevision };
-      if (partial) Object.assign(state.job, { mode: "partial", address });
       storage.put("office", state);
       return json({ jobId: state.job.id }, 202);
     }
 
     const jobId = url.searchParams.get("job");
-    const completed = jobId && state.completed.find((job) => job.id === jobId &&
-      (job.mode !== "partial" || job.address === address));
+    const completed = jobId && state.completed.find((job) => job.id === jobId);
     const result = completed ? (completed.ok ? "complete" : "failed") :
       jobId && state.job?.id === jobId && state.job.expires > now ? "pending" : jobId ? "failed" : null;
     return json({
@@ -152,11 +116,9 @@ export class OfficeScanner extends DurableObject {
       scannerReady,
       scannerNeedsUpdate: scannerOnline && settings.includeScanner === true && this.heartbeat.needsUpdate === true,
       canScan,
-      canScanPartial,
-      partialReading: completed?.partialReading,
       result,
-      previous: !canScan || state.readingRevision !== settings.scanRevision || previous?.ok === false ||
-        now - Date.parse(state.reading?.scannedAt) >= 60_000,
+      previous: !canScan || state.readingRevision !== settings.scanRevision || state.completed[0]?.ok === false ||
+        result === "failed" || now - Date.parse(state.reading?.scannedAt) >= 60_000,
     });
   }
 }

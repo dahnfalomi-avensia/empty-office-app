@@ -172,7 +172,9 @@ function render() {
     const name = node("span");
     const mac = node("small", "MAC address: ");
     mac.append(node("span", device.macAddress || "Unavailable"));
-    name.append(node("strong", label), mac, node("small", `Connection type: ${types[device.connectionType]}`));
+    const subnets = device.subnets?.join(", ") || "Unavailable";
+    name.append(node("strong", label), mac, node("small", `Last known subnet: ${subnets}`),
+      node("small", `Connection type: ${types[device.connectionType]}`));
     if (device.lastSeenAt) {
       const seen = node("small", "Last seen: ");
       const time = node("time", new Date(device.lastSeenAt).toLocaleString());
