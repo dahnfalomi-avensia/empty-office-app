@@ -15,6 +15,17 @@ function isIPv4(ip: string) {
   return octets.length === 4 && octets.every((octet) => /^(?:0|[1-9]\d{0,2})$/.test(octet) && Number(octet) <= 255);
 }
 
+export function ipv4Network(cidr: string) {
+  const match = cidr.match(/^([^/]+)\/(\d{1,2})$/);
+  if (!match || !isIPv4(match[1])) return null;
+  const prefix = Number(match[2]);
+  if (prefix < 1 || prefix > 32) return null;
+  const size = 2 ** (32 - prefix);
+  const network = Math.floor(numberFromIp(match[1]) / size) * size;
+  const address = [24, 16, 8, 0].map((bits) => (network >>> bits) & 255).join(".");
+  return { subnet: `${address}/${prefix}`, canAdd: prefix >= 22 && prefix <= 30 };
+}
+
 export function parseScope({ adapter, subnet, reference }: NetworkScope) {
   adapter = adapter.trim();
   subnet = subnet.trim();

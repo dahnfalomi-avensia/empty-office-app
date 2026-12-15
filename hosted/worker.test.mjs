@@ -195,6 +195,35 @@ test("network status stays behind administrator sign-in", async () => {
   assert.equal(response.status, 403);
 });
 
+test("admin discovery shows unsaved networks without making them eligible to scan", async () => {
+  const request = testOffice();
+  const unsaved = { adapter: "Wi-Fi", name: "Guest Wi-Fi", subnet: "192.168.254.0/24" };
+  const unsupported = { adapter: "Ethernet", name: "Wide network", subnet: "10.1.0.0/16" };
+  await request("/api/scanner/poll", "POST", {
+    ready: false, available: true, revision: null,
+    detectedNetworks: [unsaved, unsupported, unsaved, { ...unsaved, subnet: "192.168.254.121/24" }],
+  });
+  const admin = await (await request("/api/admin/networks")).json();
+  assert.equal(admin.scannerOnline, true);
+  assert.deepEqual(admin.networks, []);
+  assert.deepEqual(admin.detectedNetworks, [
+    { ...unsaved, canAdd: true },
+    { ...unsupported, canAdd: false },
+  ]);
+  const status = await (await request("/api/office/scan")).json();
+  assert.equal(status.canScan, false);
+  assert.equal(JSON.stringify(status).includes(unsaved.name), false);
+  assert.equal(JSON.stringify(status).includes(unsaved.subnet), false);
+  assert.equal((await request("/api/office/scan", "POST")).status, 403);
+  const saved = await request("/api/admin/settings", "PUT", {
+    revision: null,
+    coverage: [{ adapter: unsaved.adapter, subnet: unsaved.subnet, reference: "192.168.254.254" }],
+  });
+  assert.equal(saved.status, 200);
+  assert.deepEqual((await (await request("/api/admin/networks")).json()).detectedNetworks,
+    [{ ...unsupported, canAdd: false }]);
+});
+
 test("the previous scanner is assigned only its connected subnet and gets the full saved list back", async () => {
   const request = testOffice();
   const coverage = [

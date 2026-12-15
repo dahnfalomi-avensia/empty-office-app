@@ -14,7 +14,7 @@ Empty Office helps the last person to leave check whether other devices are stil
 
 Only the designated scanner PC needs the application. Employees who use the dashboard only need a browser. The scanner connects outbound to Cloudflare and the hosted setup requires no local website, Cloudflare Tunnel, or router port forwarding.
 
-1. Get **Empty Office Scanner.exe**, the hosted dashboard URL, and the scanner token from your administrator. Share the token separately from the executable.
+1. Download **Empty Office Scanner.exe** for Windows x64 from [GitHub Releases](https://github.com/dahnfalomi-avensia/empty-office-app/releases). Get the hosted dashboard URL and scanner token from your administrator. Share the token separately from the executable.
 2. Open the executable on a Windows PC connected to the configured network. Enter the URL and token at first launch, then leave the console open. The executable includes its runtime and can run without a Git checkout, Node.js, or npm.
 3. Wait for **Ready to scan**, then open the hosted dashboard from the same network and select **Scan** or **Re-scan**. The updated scanner scans the saved subnets it can reach. If you can only connect to one network at a time, leave both subnets saved. Switch Wi-Fi on the scanner and the device running the dashboard if needed, wait for **Ready to scan**, then select **Re-scan**.
 
@@ -35,6 +35,7 @@ Under **Scan coverage**, enter the exact Windows adapter name, network address a
 
 - To support Ethernet and Wi-Fi on the same network, add one row per adapter with the same subnet and reference IP. The scanner uses an available adapter and scans that network once. Each distinct configured network needs a reachable adapter.
 - **Scan coverage** lists saved networks with **Connected** or **Disconnected** status from the scanner PC. Filter by all subnets, connected subnets, or a saved network. A disconnected row can show its last known Windows network name.
+- With the updated scanner, **All subnets** and **Connected subnets** also show active physical networks that are **Not saved for scanning**. Select **Add to coverage** to prefill the Windows interface and subnet. Review the draft, enter a reference IP, and select **Save coverage** before the scanner can use it.
 - **Edit scan coverage** opens separately and starts with connected subnets. Select **All subnets** to edit a disconnected network. Give each network an optional label and use **Add adapter** for another Windows interface on the same subnet and reference IP. Saving keeps the subnets hidden by the editor filter.
 - **Manage devices** shows the subnet or subnets where each device was last identified. Devices detected on multiple subnets can list more than one, and a device with no recorded subnet shows **Unavailable** until an updated scanner detects it.
 - Select a device's pencil icon to change its alias, connection type, or whether it is filtered out. The list also shows the MAC address, status, and last-seen time. Older records show **MAC address: Unavailable** until an updated scanner observes them again.

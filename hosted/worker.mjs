@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { verifyOfficeAdmin } from "../lib/cloudflare-access.ts";
+import { ipv4Network } from "../lib/network-scope.ts";
 import {
   adminView, changeSettings, completeScan, getSettings, importSettings,
   savedScanSnapshots, scanNetworkKeys, settingsForScanner, summarizeScanSnapshots,
@@ -43,6 +44,9 @@ export class OfficeScanner extends DurableObject {
       const profiles = storage.get("networkProfiles") ?? {};
       return json({
         scannerOnline,
+        detectedNetworks: scannerOnline
+          ? this.heartbeat.detectedNetworks?.filter(({ subnet }) => !networkKeys.has(subnet)) ?? []
+          : [],
         networks: subnets.map((subnet) => {
           const connection = active.find((network) => network.subnet === subnet);
           return {
@@ -91,6 +95,17 @@ export class OfficeScanner extends DurableObject {
       // The previous scanner already reports its active subnets. Give it only
       // the assigned scopes on the claim response, then restore its full list.
       const partialCoverage = scopedJobs || (reportedNetworks !== null && payload.canIncludeScanner === true);
+      const detectedNetworks = new Map();
+      if (Array.isArray(payload.detectedNetworks)) {
+        for (const entry of payload.detectedNetworks.slice(0, 50)) {
+          const adapter = typeof entry?.adapter === "string" ? entry.adapter.trim() : "";
+          const network = typeof entry?.subnet === "string" && entry.subnet.length <= 18
+            ? ipv4Network(entry.subnet) : null;
+          if (!adapter || adapter.length > 120 || !network || network.subnet !== entry.subnet) continue;
+          const name = typeof entry.name === "string" ? entry.name.trim().slice(0, 120) : "";
+          detectedNetworks.set(JSON.stringify([adapter, network.subnet]), { adapter, name, ...network });
+        }
+      }
       const reachable = [...new Set(networks.map(({ subnet }) => subnet))].sort();
       const ready = eligible && (partialCoverage
         ? reachable.length > 0 && (!scopedJobs || payload.ready)
@@ -98,6 +113,7 @@ export class OfficeScanner extends DurableObject {
       this.heartbeat = {
         address, expires: now + scannerTimeout, ready, needsUpdate, revision: settings.scanRevision, networks,
         partialCoverage, scanSubnets: partialCoverage ? reachable : null,
+        detectedNetworks: [...detectedNetworks.values()],
       };
       if (scopeMatches) {
         const previousProfiles = storage.get("networkProfiles") ?? {};
