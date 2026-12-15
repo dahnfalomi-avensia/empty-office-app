@@ -1,5 +1,7 @@
 const content = document.querySelector("#settings");
 const status = document.querySelector("#status");
+const coverageStatus = node("span", null, "coverage-save-status");
+coverageStatus.setAttribute("role", "status");
 const endpoint = "/api/admin/settings";
 const types = { unknown: "Unknown", wifi: "Wi-Fi", wired: "Wired (LAN)" };
 const views = ["All devices", "Filtered", "Offline", "Older than 24 hours"];
@@ -52,13 +54,22 @@ async function save(change, form) {
   busy = true;
   const controls = Array.from(form.querySelectorAll("input,button,select"));
   controls.forEach((control) => { control.disabled = true; });
-  tell("Saving…");
+  const savingCoverage = Object.hasOwn(change, "coverage");
+  function report(message, state) {
+    if (savingCoverage) {
+      coverageStatus.dataset.state = state;
+      coverageStatus.textContent = message;
+    } else {
+      tell(message, state === "error");
+    }
+  }
+  report("Saving…", "saving");
   try {
     data = await request("PUT", { revision: data.revision, ...change });
     render();
-    tell("Saved.");
+    report(savingCoverage ? "Coverage saved." : "Saved.", "success");
   } catch (error) {
-    tell(error.message, true);
+    report(error.message, "error");
   } finally {
     controls.forEach((control) => { control.disabled = false; });
     busy = false;
@@ -127,7 +138,7 @@ function renderCoverage() {
   actions.append(button("Add subnet", () => {
     rowFor({ adapter: "", subnet: "", reference: "" });
     rows.lastElementChild.querySelector("input").focus();
-  }), node("button", "Save coverage"));
+  }), node("button", "Save coverage"), coverageStatus);
   const includeScanner = node("input");
   includeScanner.type = "checkbox";
   includeScanner.checked = data.includeScanner === true;
