@@ -35,9 +35,8 @@ connection.hidden = true;
 root.querySelector(".scan-details").append(connection);
 
 navigator.geolocation?.getCurrentPosition(({ coords }) => {
-  void officeTitle(coords).then((title) => {
-    if (title) root.querySelector("#title").textContent = document.title = title;
-  }).catch(() => {}); // Keep the default title if location data is unavailable.
+  const title = officeTitle(coords);
+  if (title) root.querySelector("#title").textContent = document.title = title;
 }, () => {}, { timeout: 10_000, maximumAge: 60_000 });
 
 const timeLabel = (value) => new Date(value).toLocaleString([], {

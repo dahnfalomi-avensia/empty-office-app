@@ -1,9 +1,18 @@
 const radians = Math.PI / 180;
 const earthRadiusKm = 6371;
-const maximumDistanceKm = 20;
-const maximumAccuracyMeters = 10_000;
+const officeRadiusKm = 12;
+const maximumAccuracyMeters = 3_000;
+// City centers derived from GeoNames (CC BY 4.0). See the README.
+const offices = [
+  ["Cebu", 10.31672, 123.89071],
+  ["Lund", 55.70584, 13.19321],
+  ["Malmo", 55.60587, 13.00073],
+  ["Helsingborg", 56.04673, 12.69437],
+  ["Gothenburg", 57.70716, 11.96679],
+  ["Stockholm", 59.32938, 18.06871],
+];
 
-export function nearestOfficeCity(cities, { latitude, longitude, accuracy }) {
+export function officeTitle({ latitude, longitude, accuracy }) {
   if (![latitude, longitude, accuracy].every(Number.isFinite) ||
       Math.abs(latitude) > 90 || Math.abs(longitude) > 180 || accuracy < 0 || accuracy > maximumAccuracyMeters) {
     return null;
@@ -11,9 +20,9 @@ export function nearestOfficeCity(cities, { latitude, longitude, accuracy }) {
 
   let nearest = null;
   const latitudeCosine = Math.cos(latitude * radians);
-  // Compare the haversine values directly to avoid computing a distance for each city.
-  let closest = Math.sin((maximumDistanceKm - accuracy / 1000) / (2 * earthRadiusKm)) ** 2;
-  for (const [name, cityLatitude, cityLongitude] of cities) {
+  // The accuracy radius must fit inside the office area.
+  let closest = Math.sin((officeRadiusKm - accuracy / 1000) / (2 * earthRadiusKm)) ** 2;
+  for (const [name, cityLatitude, cityLongitude] of offices) {
     const latitudeDelta = (cityLatitude - latitude) * radians;
     const latitudeScore = Math.sin(latitudeDelta / 2) ** 2;
     if (latitudeScore >= closest) continue;
@@ -26,13 +35,4 @@ export function nearestOfficeCity(cities, { latitude, longitude, accuracy }) {
     }
   }
   return nearest;
-}
-
-export async function officeTitle(coords) {
-  if (coords.accuracy > maximumAccuracyMeters) return null;
-  const response = await fetch("/office-cities.json.gz", { signal: AbortSignal.timeout(10_000) });
-  if (!response.ok || !response.body) return null;
-  const data = response.body.pipeThrough(new DecompressionStream("gzip"));
-  const name = nearestOfficeCity(await new Response(data).json(), coords);
-  return name ? `${name} office` : null;
 }
