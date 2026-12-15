@@ -8,7 +8,7 @@ Empty Office helps the last person to leave check whether other devices are stil
 - [Manage devices](https://empty-office-beta.dahnfalomi.workers.dev/admin) requires Cloudflare Access sign-in. Admins can review device history and save aliases, connection types, filters, and scan coverage while the scanner is offline.
 - The **Scan** button is available when the Windows scanner is ready and the browser and scanner share the same public IP address. When the scanner is off, the dashboard keeps showing the saved result. Device counts approximate network presence. One person may have several visible devices or none at all.
 - On the office connection or after admin sign-in, expand **Networks** under the scan button for aggregate counts and scan times by subnet. The total counts each device once, even when it appeared on multiple subnets. A fresh scan with the updated scanner populates the breakdown. The updated scanner reports the active Windows network name when available.
-- The browser can show **Cebu office** if it can confirm a location within 20 km of Lapu-Lapu City. Otherwise the title is **Empty Office App**. Location is checked in the browser; coordinates are never sent to the app server.
+- If you allow browser location access, the dashboard can show the nearest detected city or town followed by **office**. If there is no reliable match, it shows **Empty Office App**. The browser downloads the same city dataset for everyone and matches locally.
 
 ## Set up the Windows scanner
 
@@ -87,6 +87,12 @@ Set the Windows interface, IPv4 subnet, and reference IP in `.env.local`. Open [
 For the local workflow, physically confirm the office is empty before running `npm run baseline -- --confirm-empty` to mark all currently visible devices as infrastructure. To carry existing local coverage, aliases, filters, and pseudonymous device history over to the hosted beta, run `npm run scanner:hosted -- --import-local` before the first hosted settings save. The import does not include full MAC addresses or device IPs. A fresh scan populates the MAC fields for detected devices.
 
 The optional `OFFICE_DASHBOARD_ORIGIN` and `OFFICE_SCAN_CLIENT_RANGES` in `.env.example` apply to a local app served through a trusted Cloudflare Tunnel. They are not required by the hosted Worker or the Windows console app.
+
+## Update the city dataset
+
+The office title uses the [GeoNames cities500 dataset](https://www.geonames.org/export/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The bundled archive retains place names and coordinates, rounded to four decimal places. It covers cities and towns across the world. A nearest-place match can differ from the legal municipal boundary, and very small settlements may be missing.
+
+To refresh it, download [cities500.zip](https://download.geonames.org/export/dump/cities500.zip), extract it, and run `node scripts/import-office-cities.mjs path/to/cities500.txt`. Commit the updated `hosted/office-cities.json.gz` and run the checks below.
 
 ## Checks
 
