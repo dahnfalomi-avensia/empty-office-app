@@ -1,6 +1,9 @@
 import { DurableObject } from "cloudflare:workers";
 import { verifyOfficeAdmin } from "../lib/cloudflare-access.ts";
-import { adminView, changeSettings, completeScan, getSettings, importSettings, settingsForScanner } from "./office-settings.mjs";
+import {
+  adminView, changeSettings, completeScan, getSettings, importSettings,
+  savedScanSnapshots, scanNetworkKeys, settingsForScanner, summarizeScanSnapshots,
+} from "./office-settings.mjs";
 
 const scanPath = "/api/office/scan";
 const pollPath = "/api/scanner/poll";
@@ -31,7 +34,10 @@ export class OfficeScanner extends DurableObject {
     const settings = getSettings(storage);
     const scannerOnline = Boolean(this.heartbeat && this.heartbeat.expires > now);
     const active = scannerOnline && this.heartbeat.revision === settings.scanRevision ? this.heartbeat.networks : [];
-    const subnets = [...new Set(settings.coverage.map(({ subnet }) => subnet))];
+    const networkKeys = scanNetworkKeys(settings);
+    const subnets = [...networkKeys.keys()];
+    const snapshots = savedScanSnapshots(networkKeys, state.snapshots);
+    const reading = snapshots ? summarizeScanSnapshots(settings, snapshots) : state.reading;
 
     if (url.pathname === adminNetworksPath) {
       const profiles = storage.get("networkProfiles") ?? {};
@@ -53,7 +59,7 @@ export class OfficeScanner extends DurableObject {
     if (url.pathname === scannerSettingsPath) return json({ coverage: settings.coverage });
 
     if (url.pathname === adminPath || url.pathname === importPath) {
-      if (request.method === "GET") return json(adminView(settings));
+      if (request.method === "GET") return json(adminView(settings, snapshots));
       if (!payload || typeof payload !== "object" || Array.isArray(payload)) return json({ error: "Invalid settings." }, 400);
       const importing = url.pathname === importPath;
       if (importing ? settings.revision !== null : payload.revision !== settings.revision) {
@@ -63,7 +69,7 @@ export class OfficeScanner extends DurableObject {
       try {
         const next = importing ? importSettings(payload) : changeSettings(settings, payload);
         storage.put("settings", next);
-        return json(adminView(next));
+        return json(adminView(next, savedScanSnapshots(scanNetworkKeys(next), state.snapshots)));
       } catch (error) {
         return json({ error: error.message }, 400);
       }
@@ -72,16 +78,27 @@ export class OfficeScanner extends DurableObject {
     if (url.pathname === pollPath) {
       if (!payload || typeof payload.ready !== "boolean") return json({ error: "Invalid scanner response." }, 400);
       const needsUpdate = settings.includeScanner === true && payload.canIncludeScanner !== true;
-      const ready = payload.ready && !needsUpdate && settings.coverage.length > 0 && payload.revision === settings.scanRevision;
       const scopeMatches = payload.revision === settings.scanRevision;
+      const eligible = !needsUpdate && settings.coverage.length > 0 && scopeMatches;
       const reportedNetworks = Array.isArray(payload.networks) ? payload.networks.slice(0, settings.coverage.length) : null;
       const networks = scopeMatches ? settings.coverage.flatMap(({ subnet, adapter }) => {
         const reported = reportedNetworks?.find((entry) => entry?.subnet === subnet && entry?.adapter === adapter);
-        if (!reported && (!ready || reportedNetworks)) return [];
+        if (!reported && (!eligible || !payload.ready || reportedNetworks)) return [];
         const name = typeof reported?.name === "string" ? reported.name.trim().slice(0, 120) : "";
         return [{ subnet, adapter, windowsName: name, name: name || adapter }];
       }) : [];
-      this.heartbeat = { address, expires: now + scannerTimeout, ready, needsUpdate, revision: settings.scanRevision, networks };
+      const scopedJobs = payload.partialCoverage === true;
+      // The previous scanner already reports its active subnets. Give it only
+      // the assigned scopes on the claim response, then restore its full list.
+      const partialCoverage = scopedJobs || (reportedNetworks !== null && payload.canIncludeScanner === true);
+      const reachable = [...new Set(networks.map(({ subnet }) => subnet))].sort();
+      const ready = eligible && (partialCoverage
+        ? reachable.length > 0 && (!scopedJobs || payload.ready)
+        : payload.ready && (!reportedNetworks || reachable.length === subnets.length));
+      this.heartbeat = {
+        address, expires: now + scannerTimeout, ready, needsUpdate, revision: settings.scanRevision, networks,
+        partialCoverage, scanSubnets: partialCoverage ? reachable : null,
+      };
       if (scopeMatches) {
         const previousProfiles = storage.get("networkProfiles") ?? {};
         const profiles = Object.fromEntries(subnets.flatMap((subnet) => {
@@ -97,13 +114,24 @@ export class OfficeScanner extends DurableObject {
       if (state.job?.claimed && state.job.id === report?.id) {
         const valid = report.ok === true && state.job.revision === report.revision &&
           report.revision === settings.scanRevision && state.job.expires > now;
-        observations = valid ? completeScan(settings, report) : null;
+        const submitted = state.job.compatibility
+          ? { ...report, scannedSubnets: state.job.subnets }
+          : report;
+        observations = valid ? completeScan(settings, submitted, networkKeys, state.job.subnets) : null;
         if (observations) {
           state.reading = observations.reading;
           state.readingRevision = report.revision;
-          state.networkCounts = observations.networkCounts;
+          if (observations.snapshots) {
+            state.snapshots = { ...snapshots, ...observations.snapshots };
+            state.reading = summarizeScanSnapshots(observations.settings, state.snapshots);
+          } else {
+            delete state.snapshots;
+          }
+          delete state.networkCounts;
         }
-        state.completed = [{ id: state.job.id, ok: !!observations, at: now, revision: report.revision }, ...state.completed].slice(0, 8);
+        state.completed = [{
+          id: state.job.id, ok: !!observations, at: now, revision: report.revision, subnets: state.job.subnets,
+        }, ...state.completed].slice(0, 8);
         state.job = null;
         changed = true;
       }
@@ -113,9 +141,26 @@ export class OfficeScanner extends DurableObject {
         changed = true;
       }
       let jobId = null;
-      if (ready && payload.available === true && state.job && !state.job.claimed) {
+      let scanSubnets = null;
+      let scannerSettings = settingsForScanner(settings);
+      if (state.job?.subnets && !state.job.claimed && scopeMatches &&
+          (!partialCoverage || state.job.subnets.some((subnet) => !reachable.includes(subnet)))) {
+        state.completed = [{ id: state.job.id, ok: false, at: now }, ...state.completed].slice(0, 8);
+        state.job = null;
+        changed = true;
+      }
+      if (ready && payload.available === true && state.job && !state.job.claimed &&
+          (state.job.subnets || (payload.ready && (!reportedNetworks || reachable.length === subnets.length)))) {
         state.job.claimed = true;
         jobId = state.job.id;
+        scanSubnets = state.job.subnets ?? null;
+        if (scanSubnets && !scopedJobs) {
+          state.job.compatibility = true;
+          const selectedAdapters = new Set(networks.map(({ subnet, adapter }) => `${subnet}|${adapter}`));
+          const selected = settings.coverage.filter(({ subnet, adapter }) =>
+            scanSubnets.includes(subnet) && selectedAdapters.has(`${subnet}|${adapter}`));
+          scannerSettings = { ...scannerSettings, coverage: selected };
+        }
         changed = true;
       }
       if (changed) {
@@ -124,7 +169,7 @@ export class OfficeScanner extends DurableObject {
           storage.put("office", state);
         });
       }
-      return json({ jobId, settings: settingsForScanner(settings) });
+      return json({ jobId, scanSubnets, partialCoverage: true, settings: scannerSettings });
     }
 
     const scannerReady = scannerOnline && this.heartbeat.ready && this.heartbeat.revision === settings.scanRevision;
@@ -137,10 +182,14 @@ export class OfficeScanner extends DurableObject {
         return json({ jobId: state.job.id }, 202);
       }
       const previous = state.completed[0];
-      if (previous?.ok && previous.revision === settings.scanRevision && now - previous.at < scanCooldown) {
+      const targets = this.heartbeat.scanSubnets ?? null;
+      if (previous?.ok && previous.revision === settings.scanRevision && now - previous.at < scanCooldown &&
+          JSON.stringify(previous.subnets ?? null) === JSON.stringify(targets)) {
         return json({ jobId: previous.id }, 202);
       }
-      state.job = { id: crypto.randomUUID(), expires: now + scanTimeout, claimed: false, revision: settings.scanRevision };
+      state.job = {
+        id: crypto.randomUUID(), expires: now + scanTimeout, claimed: false, revision: settings.scanRevision, subnets: targets,
+      };
       storage.put("office", state);
       return json({ jobId: state.job.id }, 202);
     }
@@ -151,27 +200,34 @@ export class OfficeScanner extends DurableObject {
       jobId && state.job?.id === jobId && state.job.expires > now ? "pending" : jobId ? "failed" : null;
     const showNetworks = onOfficeConnection || request.headers.get("X-Office-Admin") === "1";
     return json({
-      reading: state.reading,
+      reading,
+      unscannedNetworkCount: snapshots ? subnets.length - Object.keys(snapshots).length : null,
       scannerOnline,
       scannerReady,
       scannerNeedsUpdate: scannerOnline && settings.includeScanner === true && this.heartbeat.needsUpdate === true,
+      scannerNeedsCoverageUpdate: scannerOnline && !this.heartbeat.partialCoverage && !scannerReady &&
+        active.length > 0 && new Set(active.map(({ subnet }) => subnet)).size < subnets.length,
       canScan,
       result,
       ...(showNetworks && {
         networks: subnets.map((subnet, index) => {
           const connected = active.find((network) => network.subnet === subnet);
-          const count = state.networkCounts?.[subnet] ?? null;
+          const snapshot = snapshots?.[subnet];
+          const count = snapshots
+            ? snapshot ? summarizeScanSnapshots(settings, { [subnet]: snapshot }).extraDeviceCount : null
+            : state.networkCounts?.[subnet] ?? null;
           return {
             subnet,
             label: settings.networkLabels?.[subnet] || `Network ${index + 1}`,
             connectedName: connected?.name ?? null,
             count,
-            scannedAt: count === null ? null : state.reading?.scannedAt ?? null,
+            scannedAt: count === null ? null : snapshot?.scannedAt ?? state.reading?.scannedAt ?? null,
           };
         }),
       }),
       previous: !canScan || state.readingRevision !== settings.scanRevision || state.completed[0]?.ok === false ||
-        result === "failed" || now - Date.parse(state.reading?.scannedAt) >= 60_000,
+        result === "failed" || now - Date.parse(reading?.scannedAt) >= 60_000 ||
+        Boolean(snapshots && Object.values(snapshots).some(({ scannedAt }) => now - Date.parse(scannedAt) >= 60_000)),
     });
   }
 }

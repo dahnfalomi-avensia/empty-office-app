@@ -33,6 +33,7 @@ if ($env:OFFICE_INTERFACE -eq 'Wi-Fi') {
 `);
     const result = await scanHostedOffice([work, guest], "a".repeat(64), { scriptPath });
     assert.equal(result.ok, true);
+    assert.deepEqual(result.scannedSubnets, [work.subnet, guest.subnet]);
     assert.equal(result.deviceIds.length, 3);
     assert.deepEqual(Object.fromEntries(result.deviceIds.map((id) => [result.macAddresses[id], result.deviceSubnets[id]])), {
       "00-11-22-33-44-55": [work.subnet, guest.subnet],

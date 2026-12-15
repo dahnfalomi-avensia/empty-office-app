@@ -88,7 +88,10 @@ async function read(jobId) {
   return response.json();
 }
 
-function render({ reading, scannerOnline, scannerReady, scannerNeedsUpdate, canScan, previous, networks }, message) {
+function render({
+  reading, scannerOnline, scannerReady, scannerNeedsUpdate, scannerNeedsCoverageUpdate,
+  canScan, previous, networks, unscannedNetworkCount,
+}, message) {
   const connected = networks?.filter(({ connectedName }) => connectedName) ?? [];
   const key = networks ? connected.map(({ subnet }) => subnet).join(",") : null;
   if (connectionKey !== undefined && key !== connectionKey) switchingUntil = Date.now() + 4000;
@@ -103,6 +106,7 @@ function render({ reading, scannerOnline, scannerReady, scannerNeedsUpdate, canS
   button.setAttribute("aria-busy", String(scanning));
   button.textContent = scanning ? "Scanning…" : reading ? "Re-scan" : "Scan";
   badge.hidden = !(reading && previous);
+  badge.textContent = "Previous scan";
   count.textContent = reading?.extraDeviceCount ?? "—";
   count.dataset.previous = String(!badge.hidden);
   count.setAttribute("aria-hidden", String(!reading));
@@ -113,12 +117,17 @@ function render({ reading, scannerOnline, scannerReady, scannerNeedsUpdate, canS
       month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
     });
     footer.replaceChildren("Last scan ", time);
+  } else {
+    footer.textContent = "No scans yet";
   }
   const availability = !scannerOnline ? "Scanner offline." :
     scannerNeedsUpdate ? "Update the Windows scanner app to include the scanner PC." :
-    !scannerReady ? "Connect the scanner to all saved networks." :
+    scannerNeedsCoverageUpdate ? "Update the Windows scanner to scan one network at a time." :
+    !scannerReady ? "Connect the scanner to a saved network." :
     !canScan ? "Connect to the office network to scan." : "";
-  notice.textContent = switching ? "" : !scannerOnline ? availability : message ?? availability;
+  const pendingCoverage = reading && unscannedNetworkCount > 0
+    ? `${unscannedNetworkCount} ${unscannedNetworkCount === 1 ? "network has" : "networks have"} no scan yet.` : "";
+  notice.textContent = switching ? "" : [availability || message, pendingCoverage].filter(Boolean).join(" ");
   notice.hidden = !notice.textContent;
 }
 
