@@ -34,5 +34,5 @@ export function officeTitle({ latitude, longitude, accuracy }) {
       nearest = name;
     }
   }
-  return nearest;
+  return nearest ? `${nearest} Office` : null;
 }

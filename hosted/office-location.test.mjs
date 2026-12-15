@@ -4,12 +4,12 @@ import { officeTitle } from "./office-location.mjs";
 
 test("the dashboard uses exactly the six configured names", () => {
   for (const [latitude, longitude, expected] of [
-    [10.31028, 123.94944, "Cebu"], // Lapu-Lapu City
-    [55.70584, 13.19321, "Lund"],
-    [55.60587, 13.00073, "Malmo"],
-    [56.04673, 12.69437, "Helsingborg"],
-    [57.70716, 11.96679, "Gothenburg"],
-    [59.32938, 18.06871, "Stockholm"],
+    [10.31028, 123.94944, "Cebu Office"], // Lapu-Lapu City
+    [55.70584, 13.19321, "Lund Office"],
+    [55.60587, 13.00073, "Malmo Office"],
+    [56.04673, 12.69437, "Helsingborg Office"],
+    [57.70716, 11.96679, "Gothenburg Office"],
+    [59.32938, 18.06871, "Stockholm Office"],
   ]) {
     assert.equal(officeTitle({ latitude, longitude, accuracy: 80 }), expected);
   }
