@@ -6,6 +6,10 @@
 2. When wrapping up, push the branch and open a pull request targeting `main`. Use the `pr` skill to write its description.
 3. Merge into `main` through the pull request.
 
+Use the same format for pull request titles and commit subjects: `<type>: <short imperative summary>`. Choose a lowercase type that fits the change, such as `feat`, `fix`, `docs`, `refactor`, `test`, or `chore`.
+
+Example: `docs: configure agent skills and PR workflow`.
+
 ## Agent skills
 
 Use the relevant Matt Pocock skill when the work calls for it, including `diagnosing-bugs` for debugging, `tdd` for test-driven changes, and `code-review` for reviews.
