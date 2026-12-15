@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { countExtras, scanHostedOffice, updateDeviceDetails, updateFilteredDevices } from "./baseline.ts";
 import { getScope, readReachableDevices } from "./scanner.ts";
 import { selectHostedScanScopes } from "./scan-access.ts";
+import { ipv4Network } from "./network-scope.ts";
 import type { NetworkInterfaceInfoIPv4 } from "node:os";
 
 const settings = {
@@ -15,6 +16,14 @@ const settings = {
 };
 const scope = getScope(settings);
 const router = "00-11-22-33-44-55";
+
+test("discovered networks omit the scanner host address and flag unsupported coverage sizes", () => {
+  assert.deepEqual(ipv4Network("192.168.254.121/24"), { subnet: "192.168.254.0/24", canAdd: true });
+  assert.deepEqual(ipv4Network("10.11.23.149/22"), { subnet: "10.11.20.0/22", canAdd: true });
+  assert.deepEqual(ipv4Network("10.4.1.100/16"), { subnet: "10.4.0.0/16", canAdd: false });
+  assert.equal(ipv4Network("192.168.300.1/24"), null);
+  assert.equal(ipv4Network("fe80::1/64"), null);
+});
 
 test("the hosted scanner records each subnet where a device is detected", {
   skip: process.platform !== "win32",

@@ -127,7 +127,7 @@ function renderCoverage() {
   editor.open = coveragePanel?.querySelector(".coverage-editor")?.open ?? false;
   const form = node("form", null, "hosted-coverage-form");
   const overview = node("ul", null, "coverage-overview");
-  overview.setAttribute("aria-label", "Saved networks");
+  overview.setAttribute("aria-label", "Saved and detected networks");
   const connectionNote = node("p", null, "note");
   const editorNote = node("p", null, "note");
   const groups = [];
@@ -137,7 +137,9 @@ function renderCoverage() {
     subnet, data.networkLabels?.[subnet] || `Network ${index + 1}`,
   ]));
   let connections = new Map();
+  let detected = [];
   let connectionStatus;
+  let connectionView;
   let nextOrder = data.coverage.length;
 
   function makeFilter(label) {
@@ -165,7 +167,9 @@ function renderCoverage() {
 
   function updateOverview() {
     const visible = saved.filter((subnet) => matches(show.select.value, subnet));
-    overview.replaceChildren(...visible.map((subnet) => {
+    const suggestions = show.select.value === "all" || show.select.value === "connected"
+      ? detected.filter(({ subnet }) => !names.has(subnet)) : [];
+    const rows = visible.map((subnet) => {
       const connection = connections.get(subnet);
       const connected = connection?.connected === true;
       const row = node("li", null, "coverage-overview-row");
@@ -182,9 +186,30 @@ function renderCoverage() {
       if (connected) badge.dataset.status = "online";
       row.append(identity, badge);
       return row;
-    }));
+    });
+    for (const { subnet, adapter, name, canAdd } of suggestions) {
+      const row = node("li", null, "coverage-overview-row");
+      const identity = node("div", null, "coverage-network-name");
+      identity.append(node("strong", name || adapter), node("span", subnet), node("small", "Not saved for scanning"));
+      if (name && name !== adapter) identity.append(node("small", `Windows interface ${adapter}`));
+      row.append(identity);
+      if (canAdd) {
+        row.append(button("Add to coverage", () => {
+          if (busy) return;
+          const draft = groups.find((group) => group.subnet.value.trim() === subnet);
+          const input = draft?.subnet ?? makeGroup("", [{ adapter, reference: "", order: nextOrder++ }], subnet);
+          editor.open = true;
+          updateEditor();
+          (input.closest(".coverage-group").querySelector(".coverage-reference input") ?? input).focus();
+        }));
+      } else {
+        row.append(node("span", "Supported subnet sizes are /22 to /30", "device-status"));
+      }
+      rows.push(row);
+    }
+    overview.replaceChildren(...rows);
     connectionNote.textContent = !saved.length ? "No saved subnets." :
-      !visible.length ? "No connected subnets." :
+      !rows.length ? "No connected subnets." :
       connectionStatus === false ? "Scanner offline. Showing saved coverage." : "";
     connectionNote.hidden = !connectionNote.textContent;
   }
@@ -202,11 +227,11 @@ function renderCoverage() {
       : "No subnets in this view.";
   }
 
-  function makeGroup(originalSubnet, scopes) {
+  function makeGroup(originalSubnet, scopes, initialSubnet = originalSubnet) {
     const title = node("h3", names.get(originalSubnet) || "New subnet");
     const container = node("section", null, "coverage-group");
     const label = field("Network label", data.networkLabels?.[originalSubnet] ?? "", 80);
-    const subnet = field("Subnet (CIDR)", originalSubnet, 18);
+    const subnet = field("Subnet (CIDR)", initialSubnet, 18);
     label.input.placeholder = names.get(originalSubnet) || "Optional";
     subnet.input.required = true;
     const fields = node("div", null, "coverage-fields coverage-group-fields");
@@ -273,8 +298,12 @@ function renderCoverage() {
     editorFilter = edit.select.value;
     updateEditor();
   });
-  updateConnections = ({ networks, scannerOnline }) => {
+  updateConnections = ({ networks, scannerOnline, detectedNetworks = [] }) => {
+    const view = JSON.stringify([networks, scannerOnline, detectedNetworks]);
+    if (view === connectionView) return;
+    connectionView = view;
     connections = new Map(networks.map((network) => [network.subnet, network]));
+    detected = detectedNetworks;
     connectionStatus = scannerOnline;
     updateOverview();
     updateEditor();
