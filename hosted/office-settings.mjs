@@ -116,7 +116,7 @@ export function importSettings(seed) {
   return next;
 }
 
-export function completeScan(settings, result) {
+export function completeScan(settings, result, { partial = false } = {}) {
   if (!validDate(result.scannedAt) || !Array.isArray(result.deviceIds) ||
     !result.deviceIds.every((id) => typeof id === "string" && digest.test(id))) return null;
   const reportedIds = [...new Set(result.deviceIds)];
@@ -125,6 +125,11 @@ export function completeScan(settings, result) {
   const scannerDeviceId = settings.includeScanner === true ? reportedScanner : null;
   if (settings.includeScanner === true && !scannerDeviceId) return null;
   const ids = scannerDeviceId ? reportedIds : reportedIds.filter((id) => id !== reportedScanner);
+  const reading = {
+    extraDeviceCount: ids.filter((id) => !settings.details[id]?.filtered).length,
+    scannedAt: result.scannedAt,
+  };
+  if (partial) return { reading };
   const observedMacs = {};
   for (const id of ids) {
     const mac = result.macAddresses?.[id];
@@ -141,9 +146,6 @@ export function completeScan(settings, result) {
       devices: { ...settings.devices, ...Object.fromEntries(ids.map((id) => [id, result.scannedAt])) },
       macAddresses: { ...settings.macAddresses, ...observedMacs },
     },
-    reading: {
-      extraDeviceCount: ids.filter((id) => !settings.details[id]?.filtered).length,
-      scannedAt: result.scannedAt,
-    },
+    reading,
   };
 }

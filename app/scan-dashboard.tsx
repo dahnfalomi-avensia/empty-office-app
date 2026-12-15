@@ -135,22 +135,30 @@ export function ScanDashboard({ coverage, canManageDevices, hosted = false, init
             <span className="device-icon" aria-hidden="true"><span /></span>
             <div className="number" data-previous={!!previousCount} aria-hidden={displayedCount == null}>{displayedCount ?? "—"}</div>
           </div>
-          <div className="label">Devices detected</div>
+          <div className="label">{hosted ? "Whole-office devices detected" : "Devices detected"}</div>
           {previousCount && <span className="previous-count-label">Previous scan</span>}
           <p className={status === "idle" || status === "ready" ? "visually-hidden" : "status"} data-error={status === "error" || status === "incomplete"}>
             {statusMessage}
           </p>
         </div>
-        <button type="button" onClick={scan} disabled={!canScan || status === "scanning"} aria-busy={status === "scanning"}
-          aria-describedby={!canScan ? "scan-access-note" : undefined}>
-          {status === "scanning" ? "Scanning…" : reading || attempted ? "Re-scan" : "Scan now"}
-        </button>
+        <div className="scan-actions">
+          <button type="button" onClick={scan} disabled={!canScan || status === "scanning"} aria-busy={status === "scanning"}
+            aria-describedby={!canScan ? "scan-access-note" : undefined}>
+            {status === "scanning" ? "Scanning…" : hosted ? "Scan whole office" : reading || attempted ? "Re-scan" : "Scan now"}
+          </button>
+          {hosted && (
+            <button id="scan-reachable" className="button-secondary" type="button" hidden disabled aria-describedby="scan-access-note">
+              Scan reachable networks
+            </button>
+          )}
+        </div>
         {!canScan && (
           <p id="scan-access-note" className="status">
             {hosted ? "Checking scanner availability…" : accessChecked ? "Connect to the office network to scan." :
               <>If Scan stays disabled, <a href="/">reload the dashboard</a>.</>}
           </p>
         )}
+        {hosted && <p id="reachable-scan-result" className="status" role="status" hidden />}
         <p className="note">
           Filtered devices are excluded. Compare this count with your own connected devices. Sleeping or disconnected devices can be missed.
         </p>

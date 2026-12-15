@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { countExtras, updateDeviceDetails, updateFilteredDevices } from "./baseline.ts";
+import { mkdtemp, rm, rmdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { countExtras, scanHostedOffice, updateDeviceDetails, updateFilteredDevices } from "./baseline.ts";
 import { getScope, readReachableDevices } from "./scanner.ts";
 import { selectHostedScanScopes } from "./scan-access.ts";
 import type { NetworkInterfaceInfoIPv4 } from "node:os";
@@ -12,6 +15,37 @@ const settings = {
 };
 const scope = getScope(settings);
 const router = "00-11-22-33-44-55";
+
+test("a reachable-network scan keeps verified networks when another reference fails", {
+  skip: process.platform !== "win32",
+}, async () => {
+  const folder = await mkdtemp(join(tmpdir(), "empty-office-test-"));
+  const scriptPath = join(folder, "neighbors.ps1");
+  const primary = { adapter: "Wi-Fi", subnet: "192.168.254.0/24", reference: "192.168.254.254" };
+  const secondary = { adapter: "Ethernet", subnet: "192.168.0.0/24", reference: "192.168.0.1" };
+  try {
+    await writeFile(scriptPath, `
+if ($env:OFFICE_INTERFACE -eq 'Wi-Fi') {
+  '{"neighbors":["192.168.254.254 00-11-22-33-44-55 Reachable"],"localIps":[]}'
+} else {
+  '{"neighbors":[],"localIps":[]}'
+}
+`);
+    const key = "a".repeat(64);
+    const targets = [primary, secondary];
+    const whole = await scanHostedOffice(targets, key, { scriptPath });
+    assert.equal(whole.ok, false);
+    const partial = await scanHostedOffice(targets, key, { scriptPath, partial: true });
+    assert.equal(partial.ok, true);
+    assert.equal(partial.deviceIds.length, 1);
+    assert.deepEqual("scannedScopes" in partial && partial.scannedScopes, [
+      { subnet: primary.subnet, reference: primary.reference },
+    ]);
+  } finally {
+    await rm(scriptPath, { force: true });
+    await rmdir(folder);
+  }
+});
 
 test("counts reachable devices once and ignores stale, scanner and off-subnet entries", () => {
   const devices = readReachableDevices([

@@ -168,6 +168,7 @@ async function collectNetworkDevices(coverage: ScanTarget[], options?: Parameter
   if (!coverage.length) throw new ScanError("Add a subnet and reference IP in Manage devices before scanning.");
   const failed: string[] = [];
   const completed = new Map<string, Map<string, string>>();
+  const scannedScopes: Pick<NetworkScope, "subnet" | "reference">[] = [];
   let scannerMac: string | undefined;
   for (let offset = 0; offset < coverage.length; offset += 2) {
     options?.signal?.throwIfAborted();
@@ -177,6 +178,8 @@ async function collectNetworkDevices(coverage: ScanTarget[], options?: Parameter
     for (const [index, result] of results.entries()) {
       const id = scopeId(batch[index]);
       if (result.status === "fulfilled") {
+        const { subnet, reference } = batch[index];
+        scannedScopes.push({ subnet, reference });
         completed.set(id, result.value.devices);
         scannerMac ??= result.value.scannerMac;
       } else {
@@ -184,7 +187,7 @@ async function collectNetworkDevices(coverage: ScanTarget[], options?: Parameter
       }
     }
   }
-  return { failed, completed, scannerMac, scannedAt: new Date().toISOString() };
+  return { failed, completed, scannedScopes, scannerMac, scannedAt: new Date().toISOString() };
 }
 
 async function collectScan(state: OfficeState) {
@@ -273,19 +276,20 @@ export async function scanOffice() {
 }
 
 export async function scanHostedOffice(coverage: ScanTarget[], key: string,
-  { includeScanner = false, ...options }: NonNullable<Parameters<typeof scan>[1]> & { includeScanner?: boolean } = {},
+  { includeScanner = false, partial = false, ...options }:
+    NonNullable<Parameters<typeof scan>[1]> & { includeScanner?: boolean; partial?: boolean } = {},
 ) {
-  const { failed, completed, scannerMac, scannedAt } = await collectNetworkDevices(coverage, options);
+  const { failed, completed, scannedScopes, scannerMac, scannedAt } = await collectNetworkDevices(coverage, options);
   const devices = new Map<string, string>();
   for (const rows of completed.values()) {
     for (const mac of rows.keys()) devices.set(deviceHash(key, mac), mac);
   }
   const scannerDeviceId = includeScanner && scannerMac ? deviceHash(key, scannerMac) : null;
   if (scannerDeviceId && scannerMac) devices.set(scannerDeviceId, scannerMac);
-  return {
-    scannedAt, ok: failed.length === 0 && (!includeScanner || !!scannerDeviceId),
-    deviceIds: [...devices.keys()], macAddresses: Object.fromEntries(devices), scannerDeviceId,
-  };
+  const canIncludeScanner = !includeScanner || !!scannerDeviceId;
+  const reading = { scannedAt, deviceIds: [...devices.keys()], scannerDeviceId };
+  if (partial) return { ...reading, ok: scannedScopes.length > 0 && canIncludeScanner, scannedScopes };
+  return { ...reading, ok: failed.length === 0 && canIncludeScanner, macAddresses: Object.fromEntries(devices) };
 }
 
 export async function captureBaseline() {
