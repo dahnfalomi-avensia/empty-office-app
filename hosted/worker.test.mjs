@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
+import { runHostedScanner } from "../lib/hosted-connector.mjs";
 
 const hooks = registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -12,6 +13,30 @@ const hooks = registerHooks({
     }
     return nextResolve(specifier, context);
   },
+});
+
+test("the scanner becomes available again after a claimed job loses coverage", async (t) => {
+  const settings = { revision: 1, key: "test-key", coverage: [
+    { adapter: "Missing test adapter", subnet: "192.0.2.0/24", reference: "192.0.2.1" },
+  ] };
+  const controller = new AbortController();
+  const polls = [];
+  t.mock.method(globalThis, "fetch", async (_url, { body }) => {
+    polls.push(JSON.parse(body));
+    // A job can arrive after the scanner's network has changed.
+    const jobId = polls.length === 2 ? "job" : undefined;
+    if (polls.length === 3) controller.abort();
+    return Response.json({ settings, jobId });
+  });
+
+  await runHostedScanner({ url: "https://office.example", token: "test" }, {
+    signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
+    status() {},
+  });
+  assert.equal(polls.length, 3);
+  assert.equal(polls[2].available, true);
+  assert.equal(polls[2].ready, false);
+  assert.deepEqual(polls[2].completed, { id: "job", revision: 1, ok: false });
 });
 const { OfficeScanner } = await import("./worker.mjs").finally(() => hooks.deregister());
 

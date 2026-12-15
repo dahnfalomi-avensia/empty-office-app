@@ -36,6 +36,7 @@ Under **Scan coverage**, enter the exact Windows adapter name, network address a
 - Select a device's pencil icon to change its alias, connection type, or whether it is filtered out. The list also shows the MAC address, status, and last-seen time. Older records show **MAC address: Unavailable** until an updated scanner observes them again.
 - Enable **Include scanner PC in the count** to include the scanner itself once per scan. This is off by default and requires the latest scanner executable. A filtered scanner PC remains excluded from the count.
 - The next successful scan applies updated filters and coverage. A failed or incomplete scan leaves the previous successful count visible.
+- After selecting **Save coverage**, look beside the button for confirmation or an error. The dashboard uses the saved coverage once the scanner reports it is ready.
 
 The hosted scanner sends a timestamp, pseudonymous device IDs, observed MAC addresses, and the saved subnets where devices were seen. Cloudflare stores them with admin settings in a SQLite Durable Object. MAC addresses, subnet observations, and individual device rows are available only in the protected admin view. The scanner sends neither hostnames nor individual device IP addresses in hosted scan results.
 
@@ -95,3 +96,5 @@ npm run build:hosted
 ```
 
 Use `npm run build:scanner` on Windows to also check the executable build. Keep generated executables, deployment output, scanner state, and credentials out of Git.
+
+For hosted releases, also run `npm --workspace hosted run build`. Deploy from the merged commit on `main` after checking the pull request. After deployment, check the public dashboard and confirm that the admin page and settings API still require sign-in.
