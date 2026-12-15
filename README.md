@@ -8,7 +8,7 @@ Empty Office helps the last person to leave check whether other devices are stil
 - [Manage devices](https://empty-office-beta.dahnfalomi.workers.dev/admin) requires Cloudflare Access sign-in. Admins can review device history and save aliases, connection types, filters, and scan coverage while the scanner is offline.
 - The **Scan** button is available when the Windows scanner is ready and the browser and scanner share the same public IP address. When the scanner is off, the dashboard keeps showing the saved result. Device counts approximate network presence. One person may have several visible devices or none at all.
 - On the office connection or after admin sign-in, expand **Networks** under the scan button for aggregate counts and scan times by subnet. The total counts each device once, even when it appeared on multiple subnets. A fresh scan with the updated scanner populates the breakdown. The updated scanner reports the active Windows network name when available.
-- If you allow browser location access, the dashboard can show **Cebu**, **Lund**, **Malmo**, **Helsingborg**, **Gothenburg**, or **Stockholm**. It chooses the nearest office area when the estimated location fits within 12 km of its center. Otherwise it shows **Empty Office App**. Coordinates stay in the browser.
+- If you allow browser location access, the dashboard can show **Cebu Office**, **Lund Office**, **Malmo Office**, **Helsingborg Office**, **Gothenburg Office**, or **Stockholm Office**. It chooses the nearest office area when the estimated location fits within 12 km of its center. Otherwise it shows **Empty Office App**. Coordinates stay in the browser.
 
 ## Set up the Windows scanner
 
