@@ -40,7 +40,7 @@ test("the scanner becomes available again after a claimed job loses coverage", a
 });
 const { OfficeScanner } = await import("./worker.mjs").finally(() => hooks.deregister());
 
-test("a whole-office scan shows observed subnets only in Manage devices", async () => {
+test("a whole-office scan keeps device records in admin and shares counts on the office connection", async () => {
   const values = new Map();
   const scanner = new OfficeScanner({
     storage: {
@@ -88,7 +88,17 @@ test("a whole-office scan shows observed subnets only in Manage devices", async 
   const result = await (await request(endpoint + "?job=" + wholeJob)).json();
   assert.equal(result.result, "complete");
   assert.deepEqual(result.reading, { extraDeviceCount: 3, scannedAt });
-  assert.equal(JSON.stringify(result).includes(main.subnet), false);
+  assert.deepEqual(result.networks.map(({ subnet, count }) => [subnet, count]), [[main.subnet, 2], [second.subnet, 2]]);
+  assert.equal(JSON.stringify(result).includes(mainDevice), false);
+  const outside = await (await request(endpoint, "GET", undefined, "203.0.113.2")).json();
+  assert.equal(outside.networks, undefined);
+  await request(poll, "POST", {
+    ...whole, ready: false, networks: [{ subnet: main.subnet, adapter: main.adapter, name: "Office Wi-Fi" }],
+  });
+  const switching = await (await request(endpoint)).json();
+  assert.equal(switching.canScan, false);
+  assert.deepEqual(switching.networks.map(({ connectedName }) => connectedName), ["Office Wi-Fi", null]);
+  assert.deepEqual(switching.reading, result.reading);
   const admin = await (await request("/api/admin/settings")).json();
   assert.deepEqual(Object.fromEntries(admin.devices.map(({ id, subnets }) => [id, subnets])), {
     [mainDevice]: [main.subnet],

@@ -179,6 +179,51 @@ a { color: var(--blue); text-underline-offset: .2em; }
 }
 
 .scan-detail { display: flex; align-items: center; gap: .45rem; margin: 0; text-align: start; overflow-wrap: anywhere; }
+.scan-detail[hidden] { display: none; }
+.scan-detail[data-switching="true"]::before {
+  content: "";
+  inline-size: .8rem;
+  block-size: .8rem;
+  flex: none;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  animation: network-spin .7s linear infinite;
+}
+@keyframes network-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) {
+  .scan-detail[data-switching="true"]::before { animation: none; }
+}
+.network-summary {
+  max-inline-size: 31rem;
+  margin: 1.2rem auto 0;
+  padding-inline: .8rem;
+  border: 1px solid var(--line);
+  border-radius: .75rem;
+  text-align: start;
+  font-size: .88rem;
+}
+.network-summary summary { cursor: pointer; padding-block: .75rem; font-weight: 600; color: var(--blue); }
+.network-summary summary strong { float: inline-end; color: #242424; }
+.network-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: .12rem .5rem;
+  align-items: center;
+  border-block-start: 1px solid var(--line);
+  padding-block: .55rem;
+  overflow-wrap: anywhere;
+}
+.network-row > :is(span, time) { grid-column: 1; color: var(--muted); font-size: .78rem; }
+.network-count {
+  grid-area: 1 / 2 / span 3;
+  min-inline-size: 1.6rem;
+  padding-inline: .28rem;
+  border-radius: 1rem;
+  background: #eaf1fb;
+  color: var(--blue);
+  text-align: center;
+}
 .clock-icon, .wifi-icon { position: relative; flex: 0 0 auto; width: 1em; height: 1em; }
 .clock-icon { border: .1em solid; border-radius: 50%; }
 .clock-icon::after {

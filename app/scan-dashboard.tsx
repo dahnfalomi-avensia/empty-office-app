@@ -128,7 +128,7 @@ export function ScanDashboard({ coverage, canManageDevices, hosted = false, init
     <main className="page">
       <section className="card dashboard-card" aria-labelledby="title">
         <header>
-          <h1 id="title">Empty Office</h1>
+          <h1 id="title">{hosted ? "Empty Office App" : "Empty Office"}</h1>
         </header>
         <div className="reading" aria-live="polite" aria-atomic="true">
           <div className="count-display">
