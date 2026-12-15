@@ -3,8 +3,9 @@
 ## Branch and pull request workflow
 
 1. Start each change on a new branch from `main`.
-2. When wrapping up, push the branch and open a pull request targeting `main`. Use the `pr` skill to write its description.
-3. Merge into `main` through the pull request.
+2. Before opening the pull request, run checks relevant to the change. For code changes, run `npm test` and `npm run typecheck`. Run the build for the affected app or scanner when the change affects its build or output.
+3. Push the branch and open a pull request targeting `main`. Use the `pr` skill to write its description. Record which checks ran, their results, and why any applicable checks could not run.
+4. Before merging, verify that all required GitHub checks have passed on the latest pull request commit. Resolve check failures before merging through the pull request.
 
 Use the same format for pull request titles and commit subjects: `<type>: <short imperative summary>`. Choose a lowercase type that fits the change, such as `feat`, `fix`, `docs`, `refactor`, `test`, or `chore`.
 
