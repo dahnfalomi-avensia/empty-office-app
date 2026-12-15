@@ -293,6 +293,7 @@ export async function scanHostedOffice(coverage: ScanTarget[], key: string,
   if (scannerDeviceId && scannerMac) devices.set(scannerDeviceId, { mac: scannerMac, subnets: scannedSubnets });
   return {
     scannedAt, ok: failed.length === 0 && (!includeScanner || !!scannerDeviceId),
+    scannedSubnets: [...scannedSubnets],
     deviceIds: [...devices.keys()],
     macAddresses: Object.fromEntries([...devices].map(([id, { mac }]) => [id, mac])),
     deviceSubnets: Object.fromEntries([...devices].map(([id, { subnets }]) => [id, [...subnets]])),

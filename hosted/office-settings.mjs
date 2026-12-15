@@ -51,20 +51,31 @@ function detailFrom(detail) {
   return { alias: detail.alias.trim(), connectionType: detail.connectionType, filtered: detail.filtered };
 }
 
-export function adminView(settings) {
+export function adminView(settings, snapshots) {
   const ids = new Set([...Object.keys(settings.devices), ...Object.keys(settings.details)]);
+  const latest = snapshots && new Map();
+  for (const [subnet, { ids, scannerId }] of Object.entries(snapshots ?? {})) {
+    for (const id of scannerId ? [...ids, scannerId] : ids) {
+      const seen = latest.get(id) ?? [];
+      seen.push(subnet);
+      latest.set(id, seen);
+    }
+  }
   return {
     revision: settings.revision, coverage: settings.coverage, scannedAt: settings.scannedAt,
     networkLabels: settings.networkLabels ?? {},
     includeScanner: settings.includeScanner === true,
     devices: [...ids].map((id) => {
       const lastSeenAt = settings.devices[id] ?? null;
-      const status = lastSeenAt && settings.scannedAt
+      const seenOn = settings.deviceSubnets?.[id] ?? [];
+      const status = latest
+        ? latest.has(id) ? "online" : seenOn.length && seenOn.every((subnet) => snapshots[subnet]) ? "offline" : "unknown"
+        : lastSeenAt && settings.scannedAt
         ? lastSeenAt === settings.scannedAt ? "online" : "offline"
         : "unknown";
       return {
         id, lastSeenAt, status, macAddress: settings.macAddresses?.[id] ?? null,
-        subnets: settings.deviceSubnets?.[id] ?? [],
+        subnets: latest?.get(id) ?? seenOn,
         isScanner: id === settings.scannerDeviceId,
         ...(settings.details[id] ?? { alias: "", connectionType: "unknown", filtered: false }),
       };
@@ -126,7 +137,37 @@ export function importSettings(seed) {
   return next;
 }
 
-export function completeScan(settings, result) {
+export function scanNetworkKeys(settings) {
+  const references = new Map();
+  for (const { subnet, reference } of settings.coverage) {
+    if (!references.has(subnet)) references.set(subnet, new Set());
+    references.get(subnet).add(reference);
+  }
+  return new Map([...references].map(([subnet, refs]) => [subnet, [...refs].sort().join(",")]));
+}
+
+export function savedScanSnapshots(networkKeys, snapshots) {
+  if (!snapshots) return null;
+  return Object.fromEntries([...networkKeys].flatMap(([subnet, key]) =>
+    snapshots[subnet]?.key === key ? [[subnet, snapshots[subnet]]] : []));
+}
+
+export function summarizeScanSnapshots(settings, snapshots) {
+  const ids = new Set();
+  const scannerIds = new Set();
+  let scannedAt = null;
+  for (const snapshot of Object.values(snapshots)) {
+    for (const id of snapshot.ids) ids.add(id);
+    if (snapshot.scannerId) scannerIds.add(snapshot.scannerId);
+    if (!scannedAt || Date.parse(snapshot.scannedAt) > Date.parse(scannedAt)) scannedAt = snapshot.scannedAt;
+  }
+  for (const id of scannerIds) ids.delete(id);
+  const count = [...ids].filter((id) => !settings.details[id]?.filtered).length;
+  const scannerCount = settings.includeScanner && [...scannerIds].some((id) => !settings.details[id]?.filtered) ? 1 : 0;
+  return scannedAt ? { extraDeviceCount: count + scannerCount, scannedAt } : null;
+}
+
+export function completeScan(settings, result, networkKeys, targets) {
   if (!validDate(result.scannedAt) || !Array.isArray(result.deviceIds) ||
     !result.deviceIds.every((id) => typeof id === "string" && digest.test(id))) return null;
   const reportedIds = [...new Set(result.deviceIds)];
@@ -137,7 +178,12 @@ export function completeScan(settings, result) {
   const ids = scannerDeviceId ? reportedIds : reportedIds.filter((id) => id !== reportedScanner);
   const observedMacs = {};
   const observedSubnets = {};
-  const configuredSubnets = new Set(settings.coverage.map(({ subnet }) => subnet));
+  const scannedSubnets = targets ?? [...networkKeys.keys()];
+  const allowed = new Set(scannedSubnets);
+  if (targets && (!Array.isArray(result.scannedSubnets) ||
+      result.scannedSubnets.length !== allowed.size ||
+      new Set(result.scannedSubnets).size !== allowed.size ||
+      result.scannedSubnets.some((subnet) => !allowed.has(subnet)))) return null;
   for (const id of ids) {
     const mac = result.macAddresses?.[id];
     if (typeof mac === "string" && macPattern.test(mac)) {
@@ -145,16 +191,19 @@ export function completeScan(settings, result) {
     }
     const subnets = result.deviceSubnets?.[id];
     if (Array.isArray(subnets)) {
-      const verified = [...new Set(subnets.filter((subnet) => configuredSubnets.has(subnet)))];
+      const verified = [...new Set(subnets.filter((subnet) => allowed.has(subnet)))];
       if (verified.length) observedSubnets[id] = verified;
     }
   }
   const counted = ids.filter((id) => !settings.details[id]?.filtered);
-  const networkCounts = result.deviceSubnets && ids.every((id) => observedSubnets[id]?.length)
-    ? Object.fromEntries([...configuredSubnets].map((subnet) => [
-      subnet, counted.filter((id) => observedSubnets[id].includes(subnet)).length,
-    ]))
-    : null;
+  const mapped = result.deviceSubnets && ids.every((id) => observedSubnets[id]?.length);
+  if (targets && !mapped) return null;
+  const snapshots = mapped ? Object.fromEntries(scannedSubnets.map((subnet) => [subnet, {
+    key: networkKeys.get(subnet),
+    scannedAt: result.scannedAt,
+    ids: ids.filter((id) => id !== scannerDeviceId && observedSubnets[id].includes(subnet)),
+    scannerId: scannerDeviceId && observedSubnets[scannerDeviceId].includes(subnet) ? scannerDeviceId : null,
+  }])) : null;
   return {
     settings: {
       ...settings,
@@ -169,6 +218,6 @@ export function completeScan(settings, result) {
       extraDeviceCount: counted.length,
       scannedAt: result.scannedAt,
     },
-    networkCounts,
+    snapshots,
   };
 }

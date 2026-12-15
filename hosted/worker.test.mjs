@@ -40,7 +40,7 @@ test("the scanner becomes available again after a claimed job loses coverage", a
 });
 const { OfficeScanner, default: worker } = await import("./worker.mjs").finally(() => hooks.deregister());
 
-test("a whole-office scan keeps device records in admin and shares counts on the office connection", async () => {
+function testOffice() {
   const values = new Map();
   const scanner = new OfficeScanner({
     storage: {
@@ -48,14 +48,17 @@ test("a whole-office scan keeps device records in admin and shares counts on the
       transactionSync: (callback) => callback(),
     },
   });
-  async function request(path, method = "GET", payload, address = "203.0.113.1") {
+  return function request(path, method = "GET", payload, address = "203.0.113.1") {
     return scanner.fetch(new Request("https://office.example" + path, {
       method,
       headers: { "CF-Connecting-IP": address },
       body: payload === undefined ? undefined : JSON.stringify(payload),
     }));
-  }
+  };
+}
 
+test("a whole-office scan keeps device records in admin and shares counts on the office connection", async () => {
+  const request = testOffice();
   const endpoint = "/api/office/scan";
   const poll = "/api/scanner/poll";
   const main = { adapter: "Wi-Fi", subnet: "192.168.254.0/24", reference: "192.168.254.254" };
@@ -124,7 +127,99 @@ test("a whole-office scan keeps device records in admin and shares counts on the
   });
 });
 
+test("switching Wi-Fi preserves earlier subnet results and updates the deduplicated office count", async () => {
+  const request = testOffice();
+  const endpoint = "/api/office/scan";
+  const poll = "/api/scanner/poll";
+  const a = "192.168.0.0/24";
+  const b = "192.168.254.0/24";
+  const coverage = [
+    { adapter: "Wi-Fi", subnet: a, reference: "192.168.0.1" },
+    { adapter: "Wi-Fi", subnet: b, reference: "192.168.254.254" },
+  ];
+  const settings = await (await request("/api/admin/settings", "PUT", { revision: null, coverage })).json();
+  const revision = settings.revision;
+  const first = "a".repeat(64);
+  const second = "b".repeat(64);
+  const shared = "c".repeat(64);
+  const pollOn = (subnet, completed) => request(poll, "POST", {
+    ready: true, available: true, revision, partialCoverage: true,
+    networks: [{ adapter: "Wi-Fi", subnet }], completed,
+  });
+  const start = async () => {
+    const res = await request(endpoint, "POST");
+    assert.equal(res.status, 202);
+    return (await res.json()).jobId;
+  };
+  async function scan(subnet, ids, scannedAt) {
+    await pollOn(subnet);
+    const jobId = await start();
+    const job = await (await pollOn(subnet)).json();
+    assert.deepEqual(job.scanSubnets, [subnet]);
+    assert.equal(job.jobId, jobId);
+    const completed = { id: jobId, revision, ok: true, scannedAt, scannedSubnets: [subnet],
+      deviceIds: ids, deviceSubnets: Object.fromEntries(ids.map((id) => [id, [subnet]])) };
+    await pollOn(subnet, completed);
+    const result = await (await request(`${endpoint}?job=${jobId}`)).json();
+    assert.equal(result.result, "complete");
+    return result;
+  }
+  const when = new Date(Date.now() - 3000).toISOString();
+  const later = new Date(Date.now() - 2000).toISOString();
+  const firstResult = await scan(a, [first, shared], when);
+  assert.equal(firstResult.unscannedNetworkCount, 1);
+  assert.equal(firstResult.reading.extraDeviceCount, 2);
+  const both = await scan(b, [second, shared], later);
+  assert.equal(both.unscannedNetworkCount, 0);
+  assert.equal(both.reading.extraDeviceCount, 3);
+  assert.deepEqual(both.networks.map(({ count, scannedAt }) => [count, scannedAt]), [[2, when], [2, later]]);
+  const admin = await (await request("/api/admin/settings")).json();
+  assert.deepEqual(admin.devices.find(({ id }) => id === shared).subnets, [a, b]);
+  assert.equal(JSON.stringify(both).includes(shared), false);
+
+  await pollOn(a);
+  const interrupted = await start();
+  assert.equal((await (await pollOn(b)).json()).jobId, null);
+  const rejected = await (await request(`${endpoint}?job=${interrupted}`)).json();
+  assert.equal(rejected.result, "failed");
+  assert.deepEqual(rejected.reading, both.reading);
+
+  const empty = await scan(a, [], new Date().toISOString());
+  assert.equal(empty.reading.extraDeviceCount, 2);
+  assert.deepEqual(empty.networks.map(({ count }) => count), [0, 2]);
+  assert.equal((await (await request("/api/admin/settings")).json()).devices.find(({ id }) => id === first).status, "offline");
+});
+
 test("network status stays behind administrator sign-in", async () => {
   const response = await worker.fetch(new Request("https://office.example/api/admin/networks"), {});
   assert.equal(response.status, 403);
+});
+
+test("the previous scanner is assigned only its connected subnet and gets the full saved list back", async () => {
+  const request = testOffice();
+  const coverage = [
+    { adapter: "Wi-Fi", subnet: "192.168.0.0/24", reference: "192.168.0.1" },
+    { adapter: "Wi-Fi", subnet: "192.168.254.0/24", reference: "192.168.254.254" },
+  ];
+  const { revision } = await (await request("/api/admin/settings", "PUT", { revision: null, coverage })).json();
+  const pollPath = "/api/scanner/poll";
+  const scanPath = "/api/office/scan";
+  const connected = coverage[1];
+  const payload = { ready: false, available: true, revision, canIncludeScanner: true, networks: [connected] };
+  assert.deepEqual((await (await request(pollPath, "POST", payload)).json()).settings.coverage, coverage);
+  const pending = await request(scanPath, "POST");
+  assert.equal(pending.status, 202);
+  const { jobId } = await pending.json();
+  const claim = await (await request(pollPath, "POST", payload)).json();
+  assert.equal(claim.jobId, jobId);
+  assert.deepEqual(claim.settings.coverage, [connected]);
+  const reported = await (await request(pollPath, "POST", {
+    ...payload,
+    ready: true,
+    completed: { id: jobId, revision, ok: true, scannedAt: new Date().toISOString(), deviceIds: [], deviceSubnets: {} },
+  })).json();
+  assert.deepEqual(reported.settings.coverage, coverage);
+  const result = await (await request(scanPath + "?job=" + jobId)).json();
+  assert.equal(result.result, "complete");
+  assert.deepEqual(result.networks.map(({ count }) => count), [null, 0]);
 });
